@@ -348,6 +348,128 @@ test("renameAccount and removeAccount update local storage", async () => {
   );
 });
 
+test("partitioned cookies are captured, removed and restored with their partition key", async () => {
+  const cookies = createFakeCookies(makeCookies("A"));
+  const partitioned = {
+    name: "railway_partitioned",
+    value: "part-A",
+    domain: ".railway.com",
+    hostOnly: false,
+    path: "/",
+    secure: true,
+    httpOnly: true,
+    sameSite: "no_restriction",
+    storeId: "0",
+    partitionKey: { topLevelSite: "https://railway.com", hasCrossSiteAncestor: false },
+  };
+  cookies.add(partitioned);
+  const { service } = setup({ cookies });
+
+  const live = await service.getLiveCookies();
+  assert.equal(live.filter((c) => c.name === "railway_partitioned").length, 1);
+  assert.ok(
+    cookies.calls.getAll.some((d) => d.partitionKey?.topLevelSite === "https://railway.com"),
+    "getAll must query partitioned jars explicitly",
+  );
+
+  const a = await service.addCurrentAccount({ name: "Compte 1" });
+  assert.equal(
+    a.profile.cookies.find((c) => c.name === "railway_partitioned").partitionKey.topLevelSite,
+    "https://railway.com",
+  );
+
+  cookies.clear();
+  for (const cookie of makeCookies("B")) cookies.add(cookie);
+  await service.addCurrentAccount({ name: "Compte 2" });
+  // Account B also has a partitioned cookie in the live jar.
+  cookies.add({ ...partitioned, value: "part-B" });
+
+  cookies.calls.remove.length = 0;
+  cookies.calls.set.length = 0;
+  const result = await service.switchTo(a.profile.id);
+  assert.equal(result.failures.length, 0);
+  const removeCall = cookies.calls.remove.find((d) => d.name === "railway_partitioned");
+  assert.ok(removeCall, "the partitioned live cookie must be removed");
+  assert.deepEqual(removeCall.partitionKey, {
+    topLevelSite: "https://railway.com",
+    hasCrossSiteAncestor: false,
+  });
+  const setCall = cookies.calls.set.find((d) => d.name === "railway_partitioned");
+  assert.deepEqual(setCall.partitionKey, {
+    topLevelSite: "https://railway.com",
+    hasCrossSiteAncestor: false,
+  });
+  const installed = cookies.find("railway_partitioned").filter((c) => c.domain === ".railway.com");
+  assert.equal(installed.length, 1);
+  assert.equal(installed[0].partitionKey.topLevelSite, "https://railway.com");
+});
+
+test("switchTo restores the previous session when no target cookie can be installed", async () => {
+  const cookies = createFakeCookies(makeCookies("A"));
+  const tabs = createFakeTabs([11, 22]);
+  const { service, storage } = setup({ cookies, tabs });
+  const a = await service.addCurrentAccount({ name: "Compte 1" });
+  cookies.clear();
+  for (const cookie of makeCookies("B")) cookies.add(cookie);
+  const b = await service.addCurrentAccount({ name: "Compte 2" });
+
+  // Every cookie of account A is refused by Chrome; B's cookies still work.
+  const originalSet = cookies.set.bind(cookies);
+  cookies.set = async (details) => {
+    if (String(details.value).endsWith("-A")) throw new Error("refus simulé");
+    return originalSet(details);
+  };
+  tabs.calls.reload.length = 0;
+
+  await assert.rejects(
+    () => service.switchTo(a.profile.id),
+    (error) => error instanceof UserError && /Aucun cookie du compte « Compte 1 »/.test(error.message),
+  );
+  // B's session was put back and nothing else changed.
+  const live = await service.getLiveCookies();
+  assert.ok(live.some((c) => c.value === "session-B"));
+  assert.ok(live.some((c) => c.value === "legacy-B"));
+  assert.equal(storage.peek().activeProfileId, b.profile.id);
+  assert.equal(tabs.calls.reload.length, 0);
+});
+
+test("switchTo reports cookies that could not be removed", async () => {
+  const cookies = createFakeCookies(makeCookies("A"));
+  const { service } = setup({ cookies });
+  const a = await service.addCurrentAccount({ name: "Compte 1" });
+  cookies.clear();
+  for (const cookie of makeCookies("B")) cookies.add(cookie);
+  await service.addCurrentAccount({ name: "Compte 2" });
+  cookies.failures.remove.add("railway_prefs");
+
+  const result = await service.switchTo(a.profile.id);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /railway_prefs/);
+  assert.equal(result.failures.length, 0);
+});
+
+test("updateAccountCookies refuses to overwrite a profile with another saved account's session", async () => {
+  const cookies = createFakeCookies(makeCookies("A"));
+  const { service, storage } = setup({ cookies });
+  const a = await service.addCurrentAccount({ name: "Compte 1" });
+  cookies.clear();
+  for (const cookie of makeCookies("B")) cookies.add(cookie);
+  await service.addCurrentAccount({ name: "Compte 2" });
+
+  await assert.rejects(
+    () => service.updateAccountCookies(a.profile.id),
+    (error) =>
+      error instanceof UserError && /correspond au compte « Compte 2 »/.test(error.message),
+  );
+  const stillA = findProfile(storage.peek(), a.profile.id);
+  assert.equal(
+    stillA.cookies.find((c) => c.name === "__Host-railway_session" && c.domain === "railway.com").value,
+    "session-A",
+  );
+  assert.equal(storage.peek().activeProfileId, (await service.getState()).activeProfileId);
+  assert.notEqual(storage.peek().activeProfileId, a.profile.id);
+});
+
 test("a failing cookie read becomes a user error", async () => {
   const cookies = createFakeCookies();
   cookies.getAll = async () => {
