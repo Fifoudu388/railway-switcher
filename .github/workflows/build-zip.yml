@@ -12,6 +12,7 @@ on:
       - "icons/**"
       - "README.md"
       - "scripts/build.mjs"
+      - ".github/workflows/build-zip.yml"
 
 permissions:
   contents: write
