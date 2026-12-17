@@ -41,17 +41,19 @@ test("manifest is a valid Manifest V3 extension for Railway Switcher", () => {
 });
 
 test("manifest requests only the needed permissions", () => {
-  // Reloading Railway tabs and querying their URL relies on the host permissions only.
-  assert.deepEqual([...manifest.permissions].sort(), ["cookies", "storage"]);
+  // scripting reads/writes localStorage, sessionStorage and IndexedDB in Railway
+  // dashboard tabs; tab URLs and reloads rely on the host permissions only.
+  assert.deepEqual([...manifest.permissions].sort(), ["cookies", "scripting", "storage"]);
   assert.deepEqual([...manifest.host_permissions].sort(), [
     "https://*.railway.app/*",
     "https://*.railway.com/*",
     "https://railway.app/*",
     "https://railway.com/*",
   ]);
+  assert.ok(!manifest.permissions.includes("tabs"));
   assert.ok(!manifest.permissions.includes("<all_urls>"));
   assert.ok(!manifest.permissions.includes("webRequest"));
-  assert.ok(!manifest.permissions.includes("scripting"));
+  assert.ok(!manifest.permissions.includes("activeTab"));
   assert.ok(!("optional_permissions" in manifest));
 });
 
@@ -120,19 +122,26 @@ test("extension code makes no network request and uses local storage only", () =
   }
 });
 
-test("popup code uses chrome.cookies, chrome.tabs and chrome.storage.local without the tabs permission", () => {
+test("popup code uses chrome.cookies, chrome.tabs, chrome.scripting and chrome.storage.local without the tabs permission", () => {
   assert.ok(!manifest.permissions.includes("tabs"), "tabs permission is not needed");
   const js = readFileSync(join(ROOT, "popup.js"), "utf8");
   assert.match(js, /chrome\.storage\.local\.get/);
   assert.match(js, /chrome\.storage\.local\.set/);
   assert.match(js, /chrome\.cookies/);
   assert.match(js, /chrome\.tabs/);
+  assert.match(js, /chrome\.scripting/);
   const service = readFileSync(join(ROOT, "lib/service.js"), "utf8");
   assert.match(service, /cookies\.getAll/);
   assert.match(service, /cookies\.remove/);
   assert.match(service, /cookies\.set/);
   assert.match(service, /tabs\.reload/);
   assert.match(service, /partitionKey/);
+  assert.match(service, /isRailwayDashboardUrl/);
+  const pageStorage = readFileSync(join(ROOT, "lib/page-storage.js"), "utf8");
+  assert.match(pageStorage, /scripting\.executeScript/);
+  assert.match(pageStorage, /localStorage/);
+  assert.match(pageStorage, /sessionStorage/);
+  assert.match(pageStorage, /indexedDB/);
 });
 
 test("the interface text is in French and warns about sensitive cookies", () => {

@@ -6,15 +6,20 @@ import {
   buildRemoveDetails,
   buildSetDetails,
   cookieKey,
+  decodeJwtPayload,
+  extractAccountIdentity,
   isExpired,
+  isKeyCookie,
   isRailwayCookie,
+  isRailwayDashboardUrl,
+  isTransientAuthCookie,
   matchesProfile,
   normalizeCookie,
   normalizeSameSite,
   sessionCookies,
   signature,
 } from "../lib/cookies.js";
-import { NOW, NOW_SEC, makeCookies } from "./helpers/fakes.mjs";
+import { NOW, NOW_SEC, makeCookies, makeJwt } from "./helpers/fakes.mjs";
 
 test("isRailwayCookie accepts railway.com, railway.app and their subdomains", () => {
   assert.equal(isRailwayCookie({ name: "a", domain: "railway.com" }), true);
@@ -200,4 +205,132 @@ test("cookieKey distinguishes host-only and domain cookies with the same name", 
   const hostOnly = normalizeCookie({ name: "s", value: "1", domain: "railway.com", hostOnly: true });
   const domainCookie = normalizeCookie({ name: "s", value: "1", domain: ".railway.com", hostOnly: false });
   assert.notEqual(cookieKey(hostOnly), cookieKey(domainCookie));
+});
+
+test("isRailwayDashboardUrl targets only the Railway dashboard, never hosted apps or look-alike domains", () => {
+  assert.equal(isRailwayDashboardUrl("https://railway.com/dashboard"), true);
+  assert.equal(isRailwayDashboardUrl("https://railway.app/project/123"), true);
+  assert.equal(isRailwayDashboardUrl("https://backboard.railway.com/graphql/v2"), true);
+  assert.equal(isRailwayDashboardUrl("https://tk-cdn-production.up.railway.app/assets/app.js"), false);
+  assert.equal(isRailwayDashboardUrl("https://up.railway.app/"), false);
+  assert.equal(isRailwayDashboardUrl("https://evilrailway.com/railway.com"), false);
+  assert.equal(isRailwayDashboardUrl("https://railway.com.evil.test/"), false);
+  assert.equal(isRailwayDashboardUrl("https://railway.app.evil.test/dashboard"), false);
+  assert.equal(isRailwayDashboardUrl("http://railway.com/"), false);
+  assert.equal(isRailwayDashboardUrl("chrome://extensions"), false);
+  assert.equal(isRailwayDashboardUrl("pas une url"), false);
+  assert.equal(isRailwayDashboardUrl(undefined), false);
+});
+
+test("transient OAuth cookies are ignored by session detection", () => {
+  assert.equal(isTransientAuthCookie({ name: "rw.code_verifier" }), true);
+  assert.equal(isTransientAuthCookie({ name: "rw.code_verifier.sig" }), true);
+  assert.equal(isTransientAuthCookie({ name: "rw.authenticated" }), false);
+  assert.equal(isKeyCookie({ name: "rw.code_verifier", httpOnly: true }), false);
+  assert.equal(isKeyCookie({ name: "rw.session", httpOnly: true }), true);
+  const cookies = [
+    normalizeCookie({ ...makeCookies("A")[0] }),
+    normalizeCookie({
+      name: "rw.code_verifier",
+      value: "transient",
+      domain: "backboard.railway.com",
+      httpOnly: true,
+      secure: true,
+    }),
+  ];
+  assert.deepEqual(
+    sessionCookies(cookies).map((cookie) => cookie.name),
+    ["__Host-railway_session"],
+  );
+});
+
+test("sessionCookies prefers session names, then token names, over secondary markers", () => {
+  const marker = normalizeCookie({
+    name: "rw.authenticated",
+    value: "1",
+    domain: ".railway.com",
+    httpOnly: false,
+  });
+  const session = normalizeCookie({
+    name: "rw.session",
+    value: "s1",
+    domain: "backboard.railway.com",
+    httpOnly: true,
+  });
+  const legacyToken = normalizeCookie({
+    name: "token",
+    value: "t1",
+    domain: ".railway.com",
+    httpOnly: false,
+  });
+  assert.deepEqual(
+    sessionCookies([marker, legacyToken, session]).map((cookie) => cookie.name),
+    ["rw.session"],
+  );
+  assert.deepEqual(
+    sessionCookies([marker, legacyToken]).map((cookie) => cookie.name),
+    ["token"],
+  );
+  assert.deepEqual(
+    sessionCookies([
+      marker,
+      normalizeCookie({ name: "some_other", value: "x", domain: ".railway.com", httpOnly: true }),
+    ]).map((cookie) => cookie.name),
+    ["some_other"],
+  );
+});
+
+test("matchesProfile requires all session cookies of the profile", () => {
+  const profile = {
+    id: "a",
+    cookies: [
+      normalizeCookie({ name: "rw.session", value: "s1", domain: "backboard.railway.com", httpOnly: true }),
+      normalizeCookie({ name: "rw.session.sig", value: "sig1", domain: "backboard.railway.com", httpOnly: true }),
+    ],
+  };
+  const same = [
+    normalizeCookie({ name: "rw.session", value: "s1", domain: "backboard.railway.com", httpOnly: true }),
+    normalizeCookie({ name: "rw.session.sig", value: "sig1", domain: "backboard.railway.com", httpOnly: true }),
+  ];
+  assert.equal(matchesProfile(profile, same), true);
+  // A rotated companion cookie must not be mistaken for the saved session.
+  const changed = [
+    normalizeCookie({ name: "rw.session", value: "s1", domain: "backboard.railway.com", httpOnly: true }),
+    normalizeCookie({ name: "rw.session.sig", value: "sig2", domain: "backboard.railway.com", httpOnly: true }),
+  ];
+  assert.equal(matchesProfile(profile, changed), false);
+  assert.equal(matchesProfile(profile, [same[0]]), false);
+});
+
+test("extractAccountIdentity reads stable claims from JWT cookies only", () => {
+  const token = makeJwt({ sub: "user_123", email: "a@exemple.com", exp: 123 });
+  assert.equal(decodeJwtPayload(token).email, "a@exemple.com");
+  assert.equal(decodeJwtPayload("opaque"), null);
+  const cookies = [
+    normalizeCookie({ name: "token", value: token, domain: ".railway.com", httpOnly: false }),
+    normalizeCookie({ name: "railway_locale", value: "fr", domain: ".railway.com" }),
+  ];
+  assert.equal(extractAccountIdentity(cookies), "sub:user_123");
+  assert.equal(
+    extractAccountIdentity([
+      normalizeCookie({ name: "railway_locale", value: token, domain: ".railway.com" }),
+    ]),
+    null,
+  );
+  assert.equal(
+    extractAccountIdentity([
+      normalizeCookie({ name: "token", value: "opaque-token", domain: ".railway.com" }),
+    ]),
+    null,
+  );
+  assert.equal(
+    extractAccountIdentity([
+      normalizeCookie({
+        name: "token",
+        value: makeJwt({ email: "b@exemple.com" }),
+        domain: ".railway.com",
+      }),
+    ]),
+    "email:b@exemple.com",
+  );
 });

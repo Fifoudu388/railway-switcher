@@ -61,7 +61,7 @@ export function makeCookies(account, { expired = false } = {}) {
 export function createFakeCookies(initial = []) {
   const jar = new Map();
   const calls = { set: [], remove: [], getAll: [] };
-  const failures = { set: new Set(), remove: new Set() };
+  const failures = { set: new Set(), setNull: new Set(), remove: new Set() };
 
   function put(raw) {
     const cookie = normalizeCookie({
@@ -114,6 +114,9 @@ export function createFakeCookies(initial = []) {
       calls.set.push(structuredClone(details));
       if (failures.set.has(details.name)) {
         throw new Error(`set refused for ${details.name}`);
+      }
+      if (failures.setNull.has(details.name)) {
+        return null;
       }
       const url = new URL(details.url);
       let domain;
@@ -173,18 +176,124 @@ export function createFakeCookies(initial = []) {
   };
 }
 
-export function createFakeTabs(tabIds = [101, 202, 303]) {
+export function createFakeTabs(tabs = [101, 202, 303]) {
   const calls = { query: [], reload: [] };
+  const entries = tabs
+    .map((tab) => {
+      if (typeof tab === "number") return { id: tab, url: "https://railway.com/dashboard" };
+      if (tab && typeof tab === "object" && typeof tab.id === "number") {
+        return { id: tab.id, url: tab.url };
+      }
+      return null;
+    })
+    .filter(Boolean);
   return {
     calls,
     async query(filter) {
       calls.query.push(structuredClone(filter));
-      return tabIds.map((id) => ({ id, url: "https://railway.com/dashboard" }));
+      return entries.map((tab) => ({ ...tab }));
     },
     async reload(id) {
       calls.reload.push(id);
     },
   };
+}
+
+export function createFakePageStorage(initial = null) {
+  let snapshot = initial ? structuredClone(initial) : null;
+  const calls = { capture: 0, restore: [] };
+  return {
+    calls,
+    captureWarnings: [],
+    restoreWarnings: [],
+    setSnapshot(next) {
+      snapshot = next ? structuredClone(next) : null;
+    },
+    peek() {
+      return snapshot ? structuredClone(snapshot) : null;
+    },
+    async capture() {
+      calls.capture += 1;
+      return {
+        snapshot: snapshot ? structuredClone(snapshot) : null,
+        warnings: this.captureWarnings.slice(),
+      };
+    },
+    async restore(value) {
+      calls.restore.push(structuredClone(value));
+      snapshot = structuredClone(value);
+      return { restoredTabs: 1, warnings: this.restoreWarnings.slice() };
+    },
+  };
+}
+
+export function makeJwt(payload) {
+  const part = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  return `${part({ alg: "HS256", typ: "JWT" })}.${part(payload)}.signature`;
+}
+
+// Cookies shaped like the current Railway dashboard: an HttpOnly session on
+// the API host, a signed companion cookie, the JS-readable markers and an
+// unrelated application cookie on *.up.railway.app.
+export function makeRailwayCookies(account) {
+  return [
+    {
+      name: "rw.session",
+      value: `rw-session-${account}`,
+      domain: "backboard.railway.com",
+      hostOnly: true,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "lax",
+      storeId: "0",
+    },
+    {
+      name: "rw.session.sig",
+      value: `rw-sig-${account}`,
+      domain: "backboard.railway.com",
+      hostOnly: true,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "lax",
+      storeId: "0",
+    },
+    {
+      name: "rw.authenticated",
+      value: "1",
+      domain: ".railway.com",
+      hostOnly: false,
+      path: "/",
+      secure: true,
+      httpOnly: false,
+      sameSite: "lax",
+      expirationDate: NOW_SEC + 86400 * 30,
+      storeId: "0",
+    },
+    {
+      name: "railway_locale",
+      value: "fr",
+      domain: ".railway.com",
+      hostOnly: false,
+      path: "/",
+      secure: true,
+      httpOnly: false,
+      sameSite: "lax",
+      expirationDate: NOW_SEC + 86400 * 30,
+      storeId: "0",
+    },
+    {
+      name: "app_cookie",
+      value: "not-ours",
+      domain: ".up.railway.app",
+      hostOnly: false,
+      path: "/",
+      secure: true,
+      httpOnly: false,
+      sameSite: "lax",
+    },
+  ];
 }
 
 export function createFakeStorage(initial = null) {

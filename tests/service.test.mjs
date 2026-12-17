@@ -8,17 +8,26 @@ import {
   NOW,
   NOW_SEC,
   createFakeCookies,
+  createFakePageStorage,
   createFakeStorage,
   createFakeTabs,
   makeCookies,
+  makeJwt,
+  makeRailwayCookies,
 } from "./helpers/fakes.mjs";
 
-function setup({ storage = createFakeStorage(), tabs = createFakeTabs(), cookies = createFakeCookies() } = {}) {
+function setup({
+  storage = createFakeStorage(),
+  tabs = createFakeTabs(),
+  cookies = createFakeCookies(),
+  pageStorage = null,
+} = {}) {
   let clock = NOW;
   const service = createRailwayService({
     cookies,
     tabs,
     storage,
+    pageStorage,
     now: () => clock,
   });
   return {
@@ -26,8 +35,35 @@ function setup({ storage = createFakeStorage(), tabs = createFakeTabs(), cookies
     cookies,
     tabs,
     storage,
+    pageStorage,
     advance(ms) {
       clock += ms;
+    },
+  };
+}
+
+function storageSnapshot(mark) {
+  return {
+    origins: {
+      "https://railway.com": {
+        local: { "rw.authenticated": "1", last: mark },
+        session: { tab: mark },
+        indexedDB: [
+          {
+            name: "railway-db",
+            version: 1,
+            stores: [
+              {
+                name: "kv",
+                keyPath: null,
+                autoIncrement: false,
+                indexes: [],
+                records: [{ key: mark, value: { __rw: "object", v: [["mark", mark]] } }],
+              },
+            ],
+          },
+        ],
+      },
     },
   };
 }
@@ -481,3 +517,4 @@ test("a failing cookie read becomes a user error", async () => {
     (error) => error instanceof UserError && /Impossible de lire les cookies/.test(error.message),
   );
 });
+

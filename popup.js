@@ -21,6 +21,7 @@ const storage = {
 const service = createRailwayService({
   cookies: chrome.cookies,
   tabs: chrome.tabs,
+  scripting: chrome.scripting,
   storage,
 });
 
@@ -255,7 +256,7 @@ function renderActiveSummary() {
   } else {
     els.activeName.textContent = "Aucun compte enregistré détecté";
     els.activeEmail.textContent =
-      "Connectez-vous à railway.com, puis ajoutez le compte ou mettez à jour le compte actif.";
+      "Si vous venez de vous connecter, cliquez sur « Mettre à jour » sur le compte correspondant. Sinon, connectez-vous à railway.com.";
     els.activeEmail.hidden = false;
   }
 }
@@ -327,8 +328,15 @@ async function handleSwitch(id) {
         `${plural(result.warnings.length, "ancien cookie n'a", "anciens cookies n'ont")} pas pu être supprimé${result.warnings.length > 1 ? "s" : ""}`,
       );
     }
+    const details = [];
     if (problems.length > 0) {
-      message += ` Attention : ${problems.join(" et ")}.`;
+      details.push(`${problems.join(" et ")}.`);
+    }
+    if (result.storageWarnings?.length > 0) {
+      details.push(result.storageWarnings.join(" "));
+    }
+    if (details.length > 0) {
+      message += ` Attention : ${details.join(" ")}`;
       showStatus(message, "warning");
     } else {
       showStatus(message, "success");
@@ -341,10 +349,13 @@ async function handleUpdateActive() {
     const result = await service.updateActiveAccount();
     state = result.state;
     activeId = result.profile.id;
-    showStatus(
-      `Cookies du compte « ${result.profile.name} » mis à jour. Ils restent sur cette machine.`,
-      "success",
-    );
+    let message = `Cookies du compte « ${result.profile.name} » mis à jour. Ils restent sur cette machine.`;
+    if (result.storageWarnings?.length > 0) {
+      message += ` Attention : ${result.storageWarnings.join(" ")}`;
+      showStatus(message, "warning");
+    } else {
+      showStatus(message, "success");
+    }
   });
 }
 
@@ -354,10 +365,13 @@ async function handleUpdateProfile(id) {
     state = result.state;
     activeId = result.profile.id;
     confirmUpdateId = null;
-    showStatus(
-      `Cookies du compte « ${result.profile.name} » remplacés par la session actuelle du navigateur.`,
-      "success",
-    );
+    let message = `Cookies du compte « ${result.profile.name} » remplacés par la session actuelle du navigateur.`;
+    if (result.storageWarnings?.length > 0) {
+      message += ` Attention : ${result.storageWarnings.join(" ")}`;
+      showStatus(message, "warning");
+    } else {
+      showStatus(message, "success");
+    }
   });
 }
 
@@ -373,10 +387,13 @@ async function handleAddSubmit(event) {
     activeId = result.profile.id;
     els.addForm.reset();
     addOpen = false;
-    showStatus(
-      `Compte « ${result.profile.name} » enregistré avec ${plural(result.profile.cookies.length, "cookie", "cookies")}. Ils restent sur cette machine.`,
-      "success",
-    );
+    let message = `Compte « ${result.profile.name} » enregistré avec ${plural(result.profile.cookies.length, "cookie", "cookies")}. Ils restent sur cette machine.`;
+    if (result.storageWarnings?.length > 0) {
+      message += ` Attention : ${result.storageWarnings.join(" ")}`;
+      showStatus(message, "warning");
+    } else {
+      showStatus(message, "success");
+    }
   });
 }
 

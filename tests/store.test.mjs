@@ -18,7 +18,7 @@ import {
   validateName,
   ValidationError,
 } from "../lib/store.js";
-import { NOW, makeCookies } from "./helpers/fakes.mjs";
+import { NOW, makeCookies, makeJwt, makeRailwayCookies } from "./helpers/fakes.mjs";
 
 function baseStateWithProfiles() {
   const a = addProfile(createEmptyState(), {
@@ -211,6 +211,91 @@ test("isProfileExpired looks at session cookies", () => {
   assert.equal(isProfileExpired(onlySession, NOW), false);
   onlySession.cookies[0].expirationDate = Math.floor(NOW / 1000) - 5;
   assert.equal(isProfileExpired(onlySession, NOW), true);
+});
+
+test("addProfile, normalizeState and updateProfileCookies keep site storage and identity", () => {
+  const storageSnapshot = {
+    origins: {
+      "https://railway.com": {
+        local: { "rw.authenticated": "1", "@railway/agentDashboard/layout/v1": '"classic"' },
+        session: { "railway:scroll": "12" },
+        indexedDB: [{ name: "railway-db", version: 1, stores: [] }],
+      },
+      "https://tk-cdn-production.up.railway.app": { local: { token: "hors-sujet" } },
+    },
+  };
+  const added = addProfile(createEmptyState(), {
+    name: "Compte 1",
+    cookies: makeRailwayCookies("A"),
+    storage: storageSnapshot,
+    identity: "sub:user_a",
+    now: NOW,
+    id: "acc_a",
+  });
+  assert.deepEqual(Object.keys(added.profile.storage.origins), ["https://railway.com"]);
+  assert.equal(added.profile.identity, "sub:user_a");
+
+  // Reading storage back (and normalizing) preserves both fields.
+  const reloaded = normalizeState(JSON.parse(JSON.stringify(added.state)));
+  assert.deepEqual(reloaded.profiles[0].storage, added.profile.storage);
+  assert.equal(reloaded.profiles[0].identity, "sub:user_a");
+
+  // Legacy profiles without storage or identity are still accepted.
+  const legacy = normalizeState({ profiles: [{ ...added.profile, storage: undefined, identity: undefined }] });
+  assert.equal("storage" in legacy.profiles[0], false);
+  assert.equal("identity" in legacy.profiles[0], false);
+
+  // A cookie update without a snapshot keeps the previous storage.
+  const fresh = makeRailwayCookies("A").map((c) => ({ ...c, value: `${c.value}-new` }));
+  const kept = updateProfileCookies(reloaded, "acc_a", fresh, NOW + 1000);
+  assert.deepEqual(kept.profiles[0].storage, added.profile.storage);
+  assert.equal(kept.profiles[0].identity, "sub:user_a");
+
+  // A newer snapshot and identity replace them.
+  const newer = { origins: { "https://railway.com": { local: { "rw.authenticated": "1" }, session: {}, indexedDB: [] } } };
+  const updated = updateProfileCookies(kept, "acc_a", fresh, NOW + 2000, {
+    storage: newer,
+    identity: "sub:user_a2",
+  });
+  assert.deepEqual(updated.profiles[0].storage, newer);
+  assert.equal(updated.profiles[0].identity, "sub:user_a2");
+
+  // Unsafe origins and invalid identities are dropped.
+  const bad = addProfile(createEmptyState(), {
+    name: "Compte 2",
+    cookies: makeRailwayCookies("B"),
+    storage: { origins: { "https://evil.example": { local: { token: "x" } } } },
+    identity: "x\u0000y",
+  });
+  assert.equal("storage" in bad.profile, false);
+  assert.equal("identity" in bad.profile, false);
+});
+
+test("detectActive recognises a freshly renewed session from its JWT identity", () => {
+  const oldToken = makeJwt({ sub: "user_a" });
+  const newToken = makeJwt({ sub: "user_a", iat: 999 });
+  const otherToken = makeJwt({ sub: "user_b" });
+  const cookiesA = [
+    ...makeRailwayCookies("A"),
+    { name: "token", value: oldToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
+  ];
+  const state = addProfile(createEmptyState(), {
+    name: "Compte 1",
+    cookies: cookiesA,
+    identity: "sub:user_a",
+    now: NOW,
+    id: "acc_a",
+  }).state;
+  const renewedCookiesA = [
+    ...makeRailwayCookies("A-new"),
+    { name: "token", value: newToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
+  ];
+  assert.equal(detectActive(state, renewedCookiesA), "acc_a");
+  const cookiesB = [
+    ...makeRailwayCookies("B"),
+    { name: "token", value: otherToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
+  ];
+  assert.equal(detectActive(state, cookiesB), null);
 });
 
 test("normalizeState drops corrupted entries and keeps valid profiles", () => {
