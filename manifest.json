@@ -1,14 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Railway Switcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Basculez entre vos comptes Railway existants. Les cookies de session restent stockés localement sur cette machine.",
   "author": "Rafael Da Luz",
   "minimum_chrome_version": "119",
   "permissions": [
     "cookies",
-    "storage",
-    "tabs"
+    "storage"
   ],
   "host_permissions": [
     "https://railway.app/*",
