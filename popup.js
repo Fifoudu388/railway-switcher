@@ -316,8 +316,19 @@ async function handleSwitch(id) {
     if (result.reloadedTabs > 0) {
       message += ` ${plural(result.reloadedTabs, "onglet Railway rechargé", "onglets Railway rechargés")}.`;
     }
+    const problems = [];
     if (result.failures.length > 0) {
-      message += ` Attention : ${plural(result.failures.length, "cookie n'a", "cookies n'ont")} pas pu être réinstallé${result.failures.length > 1 ? "s" : ""}.`;
+      problems.push(
+        `${plural(result.failures.length, "cookie n'a", "cookies n'ont")} pas pu être réinstallé${result.failures.length > 1 ? "s" : ""}`,
+      );
+    }
+    if (result.warnings.length > 0) {
+      problems.push(
+        `${plural(result.warnings.length, "ancien cookie n'a", "anciens cookies n'ont")} pas pu être supprimé${result.warnings.length > 1 ? "s" : ""}`,
+      );
+    }
+    if (problems.length > 0) {
+      message += ` Attention : ${problems.join(" et ")}.`;
       showStatus(message, "warning");
     } else {
       showStatus(message, "success");
