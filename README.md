@@ -15,8 +15,9 @@ session change réellement côté Railway.
   profil avec le nom de votre choix et un email facultatif.
 - **Basculer** : un clic sur un compte (ou sur « Basculer ») sauvegarde les cookies du compte actif,
   supprime les cookies Railway actuels, réinstalle ceux du compte choisi (domaine, chemin, `secure`,
-  `httpOnly`, `sameSite`, date d'expiration, cookie de session ou persistant) puis recharge les onglets
-  Railway ouverts.
+  `httpOnly`, `sameSite`, date d'expiration, cookie de session ou persistant, clé de partition) puis
+  recharge les onglets Railway ouverts. Si Chrome refuse un cookie, l'interface l'indique clairement ;
+  si aucun cookie du compte choisi n'a pu être réinstallé, la session précédente est remise en place.
 - **Indicateur du compte actif** : l'extension compare les cookies présents dans le navigateur avec
   les profils enregistrés. Si vous êtes connecté à un compte non enregistré (ou déconnecté), elle
   l'indique clairement.
@@ -45,15 +46,17 @@ navigateur) peut les lire.
 - Ne partagez pas votre profil Chrome et ne copiez pas le dossier de l'extension sur une machine tierce.
 - Supprimez un profil depuis l'extension (bouton « Supprimer ») dès que vous n'en avez plus besoin.
 - Chaque profil est stocké sous la clé `railwaySwitcher.v1` dans `chrome.storage.local`.
-- L'extension ne demande que les permissions `cookies`, `storage`, `tabs` et l'accès aux domaines
-  `railway.com` et `railway.app` (et sous-domaines).
+- L'extension ne demande que les permissions `cookies` et `storage`, et l'accès aux domaines
+  `railway.com` et `railway.app` (et sous-domaines). Elle n'a pas besoin de la permission `tabs` :
+  le rechargement des onglets Railway et la lecture de leur URL utilisent les mêmes permissions de
+  domaine.
 
 ## Installation sur Windows (Chrome ou Edge)
 
-Vous pouvez partir du zip fourni : `dist/railway-switcher-1.0.0.zip` (dans ce dépôt) ou le télécharger
+Vous pouvez partir du zip fourni : `dist/railway-switcher-1.1.0.zip` (dans ce dépôt) ou le télécharger
 depuis la page GitHub du dépôt.
 
-1. Téléchargez `railway-switcher-1.0.0.zip`.
+1. Téléchargez `railway-switcher-1.1.0.zip`.
 2. Décompressez-le dans un dossier stable, par exemple `C:\Users\Rafael\Documents\railway-switcher`.
    Le dossier doit contenir directement `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `lib/`
    et `icons/`.
@@ -95,7 +98,8 @@ actif, remplace les cookies et recharge les onglets Railway ouverts. La session 
   - Sur un autre profil, une confirmation est demandée, car les cookies enregistrés sont remplacés par
     la session actuelle du navigateur. C'est utile si Railway a renouvelé le cookie de session et que
     le compte n'est plus reconnu automatiquement : reconnectez-vous, puis remplacez les cookies du bon
-    profil.
+    profil. Si la session actuelle correspond à un autre compte déjà enregistré, l'extension refuse le
+    remplacement et indique quel compte est connecté.
 - **Supprimer** : efface le profil et les cookies enregistrés (après confirmation).
 
 ### 4. En cas de problème
@@ -117,7 +121,10 @@ actif, remplace les cookies et recharge les onglets Railway ouverts. La session 
   session sont expirés est signalé « cookies expirés » et ne peut plus être basculé tel quel.
 - Les cookies des applications déployées sur `*.up.railway.app` sont ignorés : ils n'appartiennent pas
   à la session du tableau de bord Railway.
-- Les cookies `Partitioned` sont conservés avec leur clé de partition si Chrome les expose.
+- Les cookies `Partitioned` (CHIPS) sont lus, supprimés et réinstallés avec leur clé de partition
+  lorsque leur site de premier niveau est `railway.com` ou `railway.app`. Chrome ne les renvoie que
+  sur demande explicite : l'extension interroge aussi ces deux partitions. Un cookie partitionné sous
+  un autre site de premier niveau n'est pas géré.
 - La détection du compte actif repose sur les cookies de session (`HttpOnly` ou nom contenant
   `session`, `token`, `auth`, `jwt` ou `sid`). Si Railway change ces noms, l'extension se rabat sur
   l'ensemble des cookies Railway.
@@ -131,8 +138,8 @@ Prérequis : Node.js 20 ou plus (pour les tests et le build ; l'extension elle-m
 ```bash
 npm test          # tests automatiques (node --test)
 npm run icons     # régénère icons/icon16.png, icon48.png et icon128.png
-npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.0.0.zip
-npm run check     # tests + build
+npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.1.0.zip (zip reproductible)
+npm run check     # build puis tests
 ```
 
 Aucune dépendance npm n'est nécessaire.
@@ -146,9 +153,11 @@ Aucune dépendance npm n'est nécessaire.
   détection du compte actif, nettoyage d'un état corrompu.
 - `tests/service.test.mjs` : flux complet avec de faux `chrome.cookies`, `chrome.tabs` et
   `chrome.storage.local` : capture, bascule (suppression, réinstallation, rechargement des onglets),
-  compte expiré, mise à jour, renommage, suppression.
+  compte expiré, mise à jour, renommage, suppression, cookies partitionnés, restauration de session.
 - `tests/manifest.test.mjs` : structure du manifeste, permissions minimales, icônes PNG valides,
   popup sans script inline ni ressource distante, absence d'appel réseau, textes français.
+- `tests/dist.test.mjs` : cohérence des versions entre `manifest.json`, `package.json` et le zip,
+  contenu du zip identique octet pour octet aux sources du dépôt.
 
 ### Structure
 
