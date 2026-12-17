@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Railway Switcher</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <img class="logo" src="icons/icon48.png" width="32" height="32" alt="" />
+        <div class="header-text">
+          <h1>Railway Switcher</h1>
+          <p class="subtitle">Basculez entre vos comptes Railway existants</p>
+        </div>
+      </header>
+
+      <p class="warning" role="note">
+        <strong>Cookies sensibles.</strong> Les cookies sont des identifiants de session. Ils restent
+        sur cette machine (stockage local de Chrome) et ne sont jamais envoyés sur Internet.
+      </p>
+
+      <section id="active-summary" class="active-summary" aria-live="polite">
+        <span class="active-dot" aria-hidden="true"></span>
+        <div class="active-text">
+          <span class="label">Compte actif dans ce navigateur</span>
+          <strong id="active-name">Détection…</strong>
+          <span id="active-email" class="muted"></span>
+        </div>
+      </section>
+
+      <section class="accounts" aria-labelledby="accounts-title">
+        <div class="section-head">
+          <h2 id="accounts-title">Comptes enregistrés</h2>
+          <span id="account-count" class="muted"></span>
+        </div>
+        <ul id="account-list" class="account-list"></ul>
+        <p id="empty-state" class="empty" hidden>
+          Aucun compte enregistré pour le moment. Connectez-vous à railway.com, puis ajoutez le
+          compte actuel ci-dessous.
+        </p>
+      </section>
+
+      <section class="add-section">
+        <button
+          id="add-toggle"
+          class="btn btn-primary btn-block"
+          type="button"
+          aria-expanded="false"
+          aria-controls="add-form"
+        >
+          + Ajouter le compte actuel
+        </button>
+        <form id="add-form" class="panel" hidden novalidate>
+          <p class="hint">
+            Connectez-vous d'abord à <strong>railway.com</strong> dans un onglet, avec le compte à
+            enregistrer. Cliquez ensuite sur « Enregistrer » : les cookies de cette session seront
+            copiés dans un profil local.
+          </p>
+          <label for="add-name">Nom du compte</label>
+          <input
+            id="add-name"
+            name="name"
+            type="text"
+            maxlength="60"
+            placeholder="Compte 1"
+            autocomplete="off"
+            required
+          />
+          <label for="add-email">Email (facultatif)</label>
+          <input
+            id="add-email"
+            name="email"
+            type="email"
+            maxlength="120"
+            placeholder="rafael@exemple.com"
+            autocomplete="off"
+          />
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+            <button type="button" id="add-cancel" class="btn btn-ghost">Annuler</button>
+          </div>
+        </form>
+      </section>
+
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+
+      <footer class="footer">
+        Données locales uniquement · Aucun serveur · Aucune création de compte Railway
+      </footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
