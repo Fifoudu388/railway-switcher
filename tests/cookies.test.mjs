@@ -156,9 +156,12 @@ test("buildCookieUrl and buildRemoveDetails carry url, name, storeId and partiti
   assert.deepEqual(remove.partitionKey, { topLevelSite: "https://railway.com" });
 });
 
-test("non-secure cookies use an http url", () => {
+test("cookie urls always use https, including for non-secure cookies", () => {
   const url = buildCookieUrl({ name: "a", domain: "railway.com", path: "/", secure: false });
-  assert.equal(url, "http://railway.com/");
+  assert.equal(url, "https://railway.com/");
+  const details = buildSetDetails({ name: "a", value: "1", domain: "railway.com", path: "/", secure: false });
+  assert.equal(details.url, "https://railway.com/");
+  assert.equal(details.secure, false);
 });
 
 test("sessionCookies prefers HttpOnly and session-like names, with a fallback", () => {

@@ -95,8 +95,15 @@ export function createFakeCookies(initial = []) {
     async getAll(details = {}) {
       calls.getAll.push(structuredClone(details));
       const domain = normalizeDomain(details.domain ?? "");
+      const partition = details.partitionKey?.topLevelSite ?? null;
       return [...jar.values()]
         .filter((cookie) => {
+          // Like Chrome: without partitionKey only unpartitioned cookies are returned.
+          if (partition === null) {
+            if (cookie.partitionKey) return false;
+          } else if (cookie.partitionKey?.topLevelSite !== partition) {
+            return false;
+          }
           if (!domain) return true;
           const host = normalizeDomain(cookie.domain);
           return host === domain || host.endsWith("." + domain);
@@ -144,8 +151,14 @@ export function createFakeCookies(initial = []) {
         throw new Error(`remove refused for ${details.name}`);
       }
       const host = normalizeDomain(new URL(details.url).hostname);
+      const partition = details.partitionKey?.topLevelSite ?? null;
       let removed = null;
       for (const [key, cookie] of [...jar.entries()]) {
+        if (partition === null) {
+          if (cookie.partitionKey) continue;
+        } else if (cookie.partitionKey?.topLevelSite !== partition) {
+          continue;
+        }
         const cookieHost = normalizeDomain(cookie.domain);
         const domainMatch = cookie.domain.startsWith(".")
           ? host === cookieHost || host.endsWith("." + cookieHost)
