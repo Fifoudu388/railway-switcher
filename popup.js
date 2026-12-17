@@ -1,0 +1,466 @@
+import {
+  createEmptyState,
+  findProfile,
+  isProfileExpired,
+  STORAGE_KEY,
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
+} from "./lib/store.js";
+import { createRailwayService, UserError } from "./lib/service.js";
+
+const storage = {
+  async read() {
+    const data = await chrome.storage.local.get(STORAGE_KEY);
+    return data?.[STORAGE_KEY] ?? null;
+  },
+  async write(state) {
+    await chrome.storage.local.set({ [STORAGE_KEY]: state });
+  },
+};
+
+const service = createRailwayService({
+  cookies: chrome.cookies,
+  tabs: chrome.tabs,
+  storage,
+});
+
+const els = {
+  activeSummary: document.getElementById("active-summary"),
+  activeName: document.getElementById("active-name"),
+  activeEmail: document.getElementById("active-email"),
+  accountList: document.getElementById("account-list"),
+  accountCount: document.getElementById("account-count"),
+  emptyState: document.getElementById("empty-state"),
+  addToggle: document.getElementById("add-toggle"),
+  addForm: document.getElementById("add-form"),
+  addName: document.getElementById("add-name"),
+  addEmail: document.getElementById("add-email"),
+  addCancel: document.getElementById("add-cancel"),
+  status: document.getElementById("status"),
+};
+
+const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+let state = createEmptyState();
+let activeId = null;
+let busy = false;
+let addOpen = false;
+let editingId = null;
+let confirmDeleteId = null;
+let confirmUpdateId = null;
+let statusTimer = null;
+
+function formatDate(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "date inconnue";
+  try {
+    return dateFormatter.format(new Date(ms));
+  } catch {
+    return "date inconnue";
+  }
+}
+
+function plural(count, singular, pluralForm) {
+  return `${count} ${count > 1 ? pluralForm : singular}`;
+}
+
+function showStatus(message, kind = "info") {
+  window.clearTimeout(statusTimer);
+  els.status.textContent = message;
+  els.status.className = `status status-${kind}`;
+  els.status.hidden = false;
+  if (kind === "success" || kind === "info") {
+    statusTimer = window.setTimeout(() => {
+      els.status.hidden = true;
+    }, 8000);
+  }
+}
+
+function hideStatus() {
+  window.clearTimeout(statusTimer);
+  els.status.hidden = true;
+}
+
+function makeElement(tag, options = {}, children = []) {
+  const el = document.createElement(tag);
+  if (options.className) el.className = options.className;
+  if (options.text !== undefined) el.textContent = options.text;
+  if (options.title) el.title = options.title;
+  if (options.attrs) {
+    for (const [key, value] of Object.entries(options.attrs)) {
+      if (value === false || value === null || value === undefined) continue;
+      el.setAttribute(key, value === true ? "" : String(value));
+    }
+  }
+  for (const child of children) {
+    if (child) el.appendChild(child);
+  }
+  return el;
+}
+
+function actionButton(action, id, label, className = "", disabled = false) {
+  const button = makeElement("button", {
+    className: `link-btn ${className}`.trim(),
+    text: label,
+    attrs: { type: "button", "data-action": action, "data-id": id },
+  });
+  button.disabled = disabled;
+  return button;
+}
+
+function buildRenameForm(profile) {
+  const form = makeElement("form", {
+    className: "inline-form",
+    attrs: { "data-rename-form": profile.id, novalidate: true },
+  });
+  const label = makeElement("label", {
+    text: "Nouveau nom",
+    attrs: { for: `rename-input-${profile.id}` },
+  });
+  const input = makeElement("input", {
+    attrs: {
+      id: `rename-input-${profile.id}`,
+      type: "text",
+      maxlength: MAX_NAME_LENGTH,
+      value: profile.name,
+      autocomplete: "off",
+      "data-rename-input": true,
+    },
+  });
+  const actions = makeElement("div", { className: "form-actions" }, [
+    makeElement("button", {
+      className: "btn btn-primary btn-small",
+      text: "Valider",
+      attrs: { type: "submit" },
+    }),
+    actionButton("rename-cancel", profile.id, "Annuler", "btn btn-ghost btn-small"),
+  ]);
+  form.append(label, input, actions);
+  return form;
+}
+
+function buildUpdateConfirm(profile) {
+  return makeElement("div", { className: "confirm confirm-update" }, [
+    makeElement("p", {
+      text: `Remplacer les cookies enregistrés de « ${profile.name} » par la session actuelle du navigateur ?`,
+      attrs: { style: "margin:0" },
+    }),
+    makeElement("div", { className: "form-actions" }, [
+      actionButton("update-confirm", profile.id, "Remplacer", "primary", busy),
+      actionButton("update-cancel", profile.id, "Annuler", "", busy),
+    ]),
+  ]);
+}
+
+function buildDeleteConfirm(profile) {
+  return makeElement("div", { className: "confirm" }, [
+    makeElement("p", {
+      text: `Supprimer le profil « ${profile.name} » et ses cookies enregistrés ? Cette action est irréversible.`,
+      attrs: { style: "margin:0" },
+    }),
+    makeElement("div", { className: "form-actions" }, [
+      actionButton("delete-confirm", profile.id, "Supprimer", "danger", busy),
+      actionButton("delete-cancel", profile.id, "Annuler", "", busy),
+    ]),
+  ]);
+}
+
+function buildAccountItem(profile) {
+  const isActive = profile.id === activeId;
+  const expired = isProfileExpired(profile, Date.now());
+  const li = makeElement("li", {
+    className: `account${isActive ? " is-active" : ""}`,
+    attrs: { "data-id": profile.id },
+  });
+
+  const email = makeElement("span", {
+    className: "account-email",
+    text: profile.email || "Email non renseigné",
+  });
+  const meta = makeElement("span", { className: "account-meta" }, [
+    document.createTextNode(
+      `Mis à jour le ${formatDate(profile.updatedAt)} · ${plural(profile.cookies.length, "cookie", "cookies")}`,
+    ),
+  ]);
+  if (expired) {
+    meta.append(document.createTextNode(" · "));
+    meta.append(makeElement("span", { className: "expired", text: "cookies expirés" }));
+  }
+
+  const main = makeElement(
+    "button",
+    {
+      className: "account-main",
+      attrs: {
+        type: "button",
+        "data-action": "switch",
+        "data-id": profile.id,
+        "aria-label": isActive
+          ? `${profile.name} (compte actif)`
+          : `Basculer vers ${profile.name}`,
+        "aria-current": isActive ? "true" : null,
+      },
+    },
+    [
+      makeElement("span", { className: "account-radio", attrs: { "aria-hidden": "true" } }),
+      makeElement("span", { className: "account-info" }, [
+        makeElement("span", { className: "account-name", text: profile.name }),
+        email,
+        meta,
+      ]),
+      isActive
+        ? makeElement("span", { className: "badge badge-active", text: "Actif" })
+        : makeElement("span", { className: "badge badge-switch", text: "Basculer →" }),
+    ],
+  );
+  main.disabled = busy;
+  li.append(main);
+
+  if (editingId === profile.id) {
+    li.append(buildRenameForm(profile));
+  } else if (confirmDeleteId === profile.id) {
+    li.append(buildDeleteConfirm(profile));
+  } else if (confirmUpdateId === profile.id) {
+    li.append(buildUpdateConfirm(profile));
+  } else {
+    const actions = [
+      actionButton("rename", profile.id, "Renommer", "", busy),
+      actionButton("update", profile.id, "Mettre à jour", "", busy),
+      actionButton("delete", profile.id, "Supprimer", "danger", busy),
+    ];
+    li.append(makeElement("div", { className: "account-actions" }, actions));
+  }
+  return li;
+}
+
+function renderActiveSummary() {
+  const active = findProfile(state, activeId);
+  els.activeSummary.classList.toggle("is-active", Boolean(active));
+  if (active) {
+    els.activeName.textContent = active.name;
+    els.activeEmail.textContent = active.email || "";
+    els.activeEmail.hidden = !active.email;
+    return;
+  }
+  els.activeEmail.hidden = true;
+  if (state.profiles.length === 0) {
+    els.activeName.textContent = "Aucun compte enregistré";
+    els.activeEmail.textContent = "Ajoutez le compte Railway actuel pour commencer.";
+    els.activeEmail.hidden = false;
+  } else {
+    els.activeName.textContent = "Aucun compte enregistré détecté";
+    els.activeEmail.textContent =
+      "Connectez-vous à railway.com, puis ajoutez le compte ou mettez à jour le compte actif.";
+    els.activeEmail.hidden = false;
+  }
+}
+
+function renderAddForm() {
+  els.addForm.hidden = !addOpen;
+  els.addToggle.textContent = addOpen ? "Fermer le formulaire" : "+ Ajouter le compte actuel";
+  els.addToggle.setAttribute("aria-expanded", addOpen ? "true" : "false");
+  els.addToggle.disabled = busy;
+  els.addName.maxLength = MAX_NAME_LENGTH;
+  els.addEmail.maxLength = MAX_EMAIL_LENGTH;
+}
+
+function render() {
+  renderActiveSummary();
+  renderAddForm();
+  els.accountCount.textContent =
+    state.profiles.length === 0 ? "" : plural(state.profiles.length, "compte", "comptes");
+  els.emptyState.hidden = state.profiles.length > 0;
+
+  const focusedId = document.activeElement?.id;
+  els.accountList.replaceChildren(...state.profiles.map(buildAccountItem));
+  if (focusedId) {
+    const target = document.getElementById(focusedId);
+    if (target) target.focus();
+  }
+}
+
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    await action();
+  } catch (error) {
+    const message =
+      error instanceof UserError
+        ? error.message
+        : `Une erreur est survenue : ${error?.message ?? String(error)}`;
+    showStatus(message, "error");
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function handleSwitch(id) {
+  if (id === activeId) {
+    showStatus("Ce compte est déjà actif dans ce navigateur.", "info");
+    return;
+  }
+  await run(async () => {
+    const result = await service.switchTo(id);
+    state = result.state;
+    activeId = id;
+    const name = findProfile(state, id)?.name ?? "ce compte";
+    let message = `Session basculée vers « ${name} ».`;
+    if (result.reloadedTabs > 0) {
+      message += ` ${plural(result.reloadedTabs, "onglet Railway rechargé", "onglets Railway rechargés")}.`;
+    }
+    if (result.failures.length > 0) {
+      message += ` Attention : ${plural(result.failures.length, "cookie n'a", "cookies n'ont")} pas pu être réinstallé${result.failures.length > 1 ? "s" : ""}.`;
+      showStatus(message, "warning");
+    } else {
+      showStatus(message, "success");
+    }
+  });
+}
+
+async function handleUpdateActive() {
+  await run(async () => {
+    const result = await service.updateActiveAccount();
+    state = result.state;
+    activeId = result.profile.id;
+    showStatus(
+      `Cookies du compte « ${result.profile.name} » mis à jour. Ils restent sur cette machine.`,
+      "success",
+    );
+  });
+}
+
+async function handleUpdateProfile(id) {
+  await run(async () => {
+    const result = await service.updateAccountCookies(id);
+    state = result.state;
+    activeId = result.profile.id;
+    confirmUpdateId = null;
+    showStatus(
+      `Cookies du compte « ${result.profile.name} » remplacés par la session actuelle du navigateur.`,
+      "success",
+    );
+  });
+}
+
+async function handleAddSubmit(event) {
+  event.preventDefault();
+  if (busy) return;
+  await run(async () => {
+    const result = await service.addCurrentAccount({
+      name: els.addName.value,
+      email: els.addEmail.value,
+    });
+    state = result.state;
+    activeId = result.profile.id;
+    els.addForm.reset();
+    addOpen = false;
+    showStatus(
+      `Compte « ${result.profile.name} » enregistré avec ${plural(result.profile.cookies.length, "cookie", "cookies")}. Ils restent sur cette machine.`,
+      "success",
+    );
+  });
+}
+
+async function handleRenameSubmit(id, form) {
+  const input = form.querySelector("input[data-rename-input]");
+  const value = input ? input.value : "";
+  await run(async () => {
+    const result = await service.renameAccount(id, value);
+    state = result.state;
+    editingId = null;
+    showStatus(`Compte renommé en « ${result.profile.name} ».`, "success");
+  });
+}
+
+async function handleDelete(id) {
+  await run(async () => {
+    const result = await service.removeAccount(id);
+    state = result.state;
+    confirmDeleteId = null;
+    if (result.wasActive) activeId = null;
+    showStatus("Profil supprimé. Les cookies enregistrés pour ce compte ont été effacés.", "success");
+  });
+}
+
+els.accountList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button || busy) return;
+  const { action, id } = button.dataset;
+  if (action === "switch") {
+    handleSwitch(id);
+  } else if (action === "rename") {
+    editingId = id;
+    confirmDeleteId = null;
+    confirmUpdateId = null;
+    render();
+    document.getElementById(`rename-input-${id}`)?.focus();
+  } else if (action === "update") {
+    if (id === activeId) {
+      handleUpdateActive();
+    } else {
+      confirmUpdateId = id;
+      confirmDeleteId = null;
+      editingId = null;
+      render();
+    }
+  } else if (action === "update-confirm") {
+    handleUpdateProfile(id);
+  } else if (action === "update-cancel") {
+    confirmUpdateId = null;
+    render();
+  } else if (action === "delete") {
+    confirmDeleteId = id;
+    editingId = null;
+    confirmUpdateId = null;
+    render();
+  } else if (action === "rename-cancel") {
+    editingId = null;
+    render();
+  } else if (action === "delete-confirm") {
+    handleDelete(id);
+  } else if (action === "delete-cancel") {
+    confirmDeleteId = null;
+    render();
+  }
+});
+
+els.accountList.addEventListener("submit", (event) => {
+  const form = event.target.closest("form[data-rename-form]");
+  if (!form) return;
+  event.preventDefault();
+  if (busy) return;
+  handleRenameSubmit(form.dataset.renameForm, form);
+});
+
+els.addToggle.addEventListener("click", () => {
+  addOpen = !addOpen;
+  if (addOpen) hideStatus();
+  render();
+  if (addOpen) els.addName.focus();
+});
+
+els.addCancel.addEventListener("click", () => {
+  addOpen = false;
+  els.addForm.reset();
+  render();
+});
+
+els.addForm.addEventListener("submit", handleAddSubmit);
+
+async function init() {
+  await run(async () => {
+    const result = await service.syncActive();
+    state = result.state;
+    activeId = result.activeId;
+  });
+}
+
+init();
