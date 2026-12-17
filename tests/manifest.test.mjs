@@ -41,7 +41,8 @@ test("manifest is a valid Manifest V3 extension for Railway Switcher", () => {
 });
 
 test("manifest requests only the needed permissions", () => {
-  assert.deepEqual([...manifest.permissions].sort(), ["cookies", "storage", "tabs"]);
+  // Reloading Railway tabs and querying their URL relies on the host permissions only.
+  assert.deepEqual([...manifest.permissions].sort(), ["cookies", "storage"]);
   assert.deepEqual([...manifest.host_permissions].sort(), [
     "https://*.railway.app/*",
     "https://*.railway.com/*",
@@ -119,7 +120,8 @@ test("extension code makes no network request and uses local storage only", () =
   }
 });
 
-test("popup code uses chrome.cookies, chrome.tabs and chrome.storage.local", () => {
+test("popup code uses chrome.cookies, chrome.tabs and chrome.storage.local without the tabs permission", () => {
+  assert.ok(!manifest.permissions.includes("tabs"), "tabs permission is not needed");
   const js = readFileSync(join(ROOT, "popup.js"), "utf8");
   assert.match(js, /chrome\.storage\.local\.get/);
   assert.match(js, /chrome\.storage\.local\.set/);
@@ -130,6 +132,7 @@ test("popup code uses chrome.cookies, chrome.tabs and chrome.storage.local", () 
   assert.match(service, /cookies\.remove/);
   assert.match(service, /cookies\.set/);
   assert.match(service, /tabs\.reload/);
+  assert.match(service, /partitionKey/);
 });
 
 test("the interface text is in French and warns about sensitive cookies", () => {
