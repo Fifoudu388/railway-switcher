@@ -78,11 +78,19 @@ test("getLiveCookies reads both domains, keeps HttpOnly cookies and drops app ho
     live.map((c) => `${c.domain}|${c.name}|${c.value}`).sort(),
     [
       ".railway.com|railway_prefs|theme-A",
-      "railway.app|__Host-railway_session|legacy-A",
-      "railway.com|__Host-railway_session|session-A",
-    ],
+      "backboard.railway.com|rw.session.sig|sig-A",
+      "backboard.railway.com|rw.session|session-A",
+    ].sort(),
   );
-  assert.equal(live.find((c) => c.name === "__Host-railway_session" && c.domain === "railway.com").httpOnly, true);
+  assert.equal(live.find((c) => c.name === "rw.session" && c.domain === "backboard.railway.com").httpOnly, true);
+  assert.equal(
+    live.find((c) => c.name === "rw.session" && c.domain === "backboard.railway.com").hostOnly,
+    true,
+  );
+  // Explicit URL lookups cover the API host and the /login/email cookie path.
+  assert.ok(cookies.calls.getAll.some((d) => d.url === "https://railway.com/"));
+  assert.ok(cookies.calls.getAll.some((d) => d.url === "https://backboard.railway.com/"));
+  assert.ok(cookies.calls.getAll.some((d) => d.url === "https://backboard.railway.com/login/email"));
 });
 
 test("addCurrentAccount captures the current session and marks it active", async () => {
@@ -156,7 +164,7 @@ test("switchTo saves the leaving account, removes its cookies, installs the targ
   const b = await service.addCurrentAccount({ name: "Compte 2", email: "b@exemple.com" });
 
   // Railway refreshed one cookie of the active account B before the switch.
-  cookies.add({ ...makeCookies("B")[1], value: "theme-B-new" });
+  cookies.add({ ...makeCookies("B")[2], value: "theme-B-new" });
 
   cookies.calls.set.length = 0;
   cookies.calls.remove.length = 0;
@@ -172,7 +180,7 @@ test("switchTo saves the leaving account, removes its cookies, installs the targ
   // The leaving account B was saved with the refreshed cookie, then A is still intact.
   const savedB = findProfile(storage.peek(), b.profile.id);
   assert.equal(savedB.cookies.find((c) => c.name === "railway_prefs").value, "theme-B-new");
-  assert.equal(findProfile(storage.peek(), a.profile.id).cookies.find((c) => c.name === "__Host-railway_session" && c.domain === "railway.com").value, "session-A");
+  assert.equal(findProfile(storage.peek(), a.profile.id).cookies.find((c) => c.name === "rw.session" && c.domain === "backboard.railway.com").value, "session-A");
 
   // Every Railway dashboard cookie was removed (both domains) and only A's cookies remain.
   // Cookies hosted on *.up.railway.app belong to deployed apps and are left untouched.
@@ -181,14 +189,14 @@ test("switchTo saves the leaving account, removes its cookies, installs the targ
   assert.deepEqual(remaining, [
     ".railway.com|railway_prefs|theme-A",
     ".up.railway.app|app_cookie|not-ours",
-    "railway.app|__Host-railway_session|legacy-A",
-    "railway.com|__Host-railway_session|session-A",
-  ]);
+    "backboard.railway.com|rw.session.sig|sig-A",
+    "backboard.railway.com|rw.session|session-A",
+  ].sort());
 
   // Installed cookies keep their attributes.
   assert.equal(cookies.calls.set.length, 3);
   const hostOnlySet = cookies.calls.set.find(
-    (d) => d.name === "__Host-railway_session" && d.url === "https://railway.com/",
+    (d) => d.name === "rw.session" && d.url === "https://backboard.railway.com/",
   );
   assert.equal(hostOnlySet.domain, undefined);
   assert.equal(hostOnlySet.secure, true);
@@ -196,14 +204,15 @@ test("switchTo saves the leaving account, removes its cookies, installs the targ
   assert.equal(hostOnlySet.sameSite, "lax");
   assert.equal(hostOnlySet.expirationDate, NOW_SEC + 3600);
   assert.equal(hostOnlySet.path, "/");
+  const sigSet = cookies.calls.set.find((d) => d.name === "rw.session.sig");
+  assert.equal(sigSet.url, "https://backboard.railway.com/");
+  assert.equal("domain" in sigSet, false);
+  assert.equal(sigSet.httpOnly, true);
   const domainSet = cookies.calls.set.find((d) => d.name === "railway_prefs");
   assert.equal(domainSet.domain, ".railway.com");
   assert.equal(domainSet.secure, true);
   assert.equal(domainSet.httpOnly, false);
   assert.equal(domainSet.expirationDate, NOW_SEC + 86400 * 30);
-  const legacySet = cookies.calls.set.find((d) => d.url === "https://railway.app/");
-  assert.equal(legacySet.domain, undefined);
-  assert.equal("expirationDate" in legacySet, false);
 
   // Open Railway tabs were queried and reloaded.
   assert.deepEqual(tabs.calls.query, [{ url: RAILWAY_TAB_PATTERNS }]);
@@ -219,12 +228,14 @@ test("switchTo works when the browser has no Railway cookie yet", async () => {
   const cookies = createFakeCookies();
   const { service } = setup({ cookies });
   cookies.add(makeCookies("A")[0]);
+  cookies.add(makeCookies("A")[1]);
   const a = await service.addCurrentAccount({ name: "Compte 1" });
   cookies.clear();
 
   const result = await service.switchTo(a.profile.id);
   assert.equal(result.failures.length, 0);
-  assert.equal(cookies.entries().length, 1);
+  assert.equal(cookies.entries().length, 2);
+  assert.equal(cookies.find("rw.session", "backboard.railway.com")[0].value, "session-A");
   assert.equal(result.reloadedTabs, 3);
 });
 
@@ -232,13 +243,11 @@ test("switchTo refuses an unknown or expired account and leaves the live session
   const cookies = createFakeCookies();
   const { service, advance } = setup({ cookies });
 
-  // Account E only has persistent cookies, so its session expires after one hour.
-  const expiring = makeCookies("E").filter(
-    (c) => c.domain === "railway.com" || c.domain === ".railway.com",
-  );
+  // Account E's session cookies expire after one hour.
+  const expiring = makeCookies("E").filter((c) => c.domain !== ".up.railway.app");
   for (const cookie of expiring) cookies.add(cookie);
   const e = await service.addCurrentAccount({ name: "Compte expiré" });
-  assert.equal(e.profile.cookies.length, 2);
+  assert.equal(e.profile.cookies.length, 3);
 
   cookies.clear();
   for (const cookie of makeCookies("B")) cookies.add(cookie);
@@ -262,7 +271,7 @@ test("switchTo refuses an unknown or expired account and leaves the live session
   assert.equal(cookies.entries().length, 4, "live cookies must stay untouched");
   assert.equal((await service.getState()).activeProfileId, b.profile.id);
 
-  // B still has a non-expiring session cookie, so it is not reported as expired.
+  // B's session cookies also expire after one hour: the switch is still refused.
   advance(31 * 24 * 3600 * 1000);
   const result = await service.switchTo(e.profile.id).catch((error) => error);
   assert.match(result.message, /expiré/);
@@ -282,10 +291,14 @@ test("switchTo reports cookies that Chrome refused to reinstall", async () => {
   const result = await service.switchTo(a.profile.id);
   assert.equal(result.failures.length, 1);
   assert.match(result.failures[0], /railway_prefs/);
-  // The session cookie itself was installed, so the switch is effective.
+  // The session cookie pair itself was installed, so the switch is effective.
   assert.equal(
-    cookies.find("__Host-railway_session", "railway.com")[0].value,
+    cookies.find("rw.session", "backboard.railway.com")[0].value,
     "session-A",
+  );
+  assert.equal(
+    cookies.find("rw.session.sig", "backboard.railway.com")[0].value,
+    "sig-A",
   );
 });
 
@@ -295,7 +308,7 @@ test("updateActiveAccount stores the live cookies into the detected active profi
   const a = await service.addCurrentAccount({ name: "Compte 1" });
 
   // The session cookie stays the same, but Railway adds / changes other cookies.
-  cookies.add({ ...makeCookies("A")[1], value: "theme-A-new" });
+  cookies.add({ ...makeCookies("A")[2], value: "theme-A-new" });
   cookies.add({
     name: "railway_locale",
     value: "fr",
@@ -339,7 +352,7 @@ test("updateAccountCookies replaces a chosen profile even when the session is no
   assert.equal(storage.peek().activeProfileId, a.profile.id);
   assert.equal(
     findProfile(storage.peek(), a.profile.id).cookies.find(
-      (c) => c.name === "__Host-railway_session" && c.domain === "railway.com",
+      (c) => c.name === "rw.session" && c.domain === "backboard.railway.com",
     ).value,
     "session-A-rotated",
   );
@@ -464,7 +477,7 @@ test("switchTo restores the previous session when no target cookie can be instal
   // B's session was put back and nothing else changed.
   const live = await service.getLiveCookies();
   assert.ok(live.some((c) => c.value === "session-B"));
-  assert.ok(live.some((c) => c.value === "legacy-B"));
+  assert.ok(live.some((c) => c.value === "sig-B"));
   assert.equal(storage.peek().activeProfileId, b.profile.id);
   assert.equal(tabs.calls.reload.length, 0);
 });
@@ -499,7 +512,7 @@ test("updateAccountCookies refuses to overwrite a profile with another saved acc
   );
   const stillA = findProfile(storage.peek(), a.profile.id);
   assert.equal(
-    stillA.cookies.find((c) => c.name === "__Host-railway_session" && c.domain === "railway.com").value,
+    stillA.cookies.find((c) => c.name === "rw.session" && c.domain === "backboard.railway.com").value,
     "session-A",
   );
   assert.equal(storage.peek().activeProfileId, (await service.getState()).activeProfileId);

@@ -111,7 +111,7 @@ test("extension code makes no network request and uses local storage only", () =
     /chrome\.storage\.session/,
     /chrome\.storage\.managed/,
     /externally_connectable/,
-    /https?:\/\/(?!(\*\.)?railway\.(com|app)\b)/,
+    /https?:\/\/(?!(?:\*\.)?(?:[a-z0-9-]+\.)*railway\.(?:com|app)(?![a-z0-9.-]))/i,
   ];
   for (const file of extensionSourceFiles()) {
     if (file.endsWith(".png")) continue;

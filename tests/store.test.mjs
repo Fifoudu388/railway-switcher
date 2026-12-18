@@ -93,7 +93,8 @@ test("addProfile stores a valid profile and only Railway cookies", () => {
   assert.equal(profile.createdAt, NOW);
   assert.equal(profile.updatedAt, NOW);
   const names = profile.cookies.map((c) => c.name);
-  assert.ok(names.includes("__Host-railway_session"));
+  assert.ok(names.includes("rw.session"));
+  assert.ok(names.includes("rw.session.sig"));
   assert.ok(names.includes("railway_prefs"));
   assert.ok(!names.includes("foreign"));
   assert.ok(!names.includes("app_cookie"), "app hosting cookies must be excluded");
@@ -158,7 +159,7 @@ test("updateProfileCookies replaces cookies, refreshes updatedAt and validates",
   const profile = findProfile(updated, "acc_a");
   assert.equal(profile.updatedAt, NOW);
   assert.equal(profile.createdAt, NOW - 2000);
-  assert.equal(profile.cookies.find((c) => c.name === "__Host-railway_session" && c.domain === "railway.com").value, "session-A-refreshed");
+  assert.equal(profile.cookies.find((c) => c.name === "rw.session" && c.domain === "backboard.railway.com").value, "session-A-refreshed");
   assert.throws(() => updateProfileCookies(state, "acc_a", [], NOW), /Aucun cookie Railway valide/);
   assert.throws(() => updateProfileCookies(state, "inconnu", fresh, NOW), /introuvable/);
 });
@@ -235,21 +236,21 @@ test("profiles without a real session cookie are flagged and cannot be saved or 
 test("isProfileExpired looks at session cookies", () => {
   const state = baseStateWithProfiles();
   assert.equal(isProfileExpired(findProfile(state, "acc_a"), NOW), false);
-  const expiringCookies = makeCookies("E", { expired: true }).filter((c) => c.domain === "railway.com" || c.domain === ".railway.com");
+  const expiringCookies = makeCookies("E", { expired: true }).filter((c) => c.domain !== ".up.railway.app");
   const expired = addProfile(createEmptyState(), {
     name: "Expiré",
     cookies: expiringCookies,
     now: NOW,
   }).profile;
   assert.equal(isProfileExpired(expired, NOW), true);
-  // The legacy railway.app session cookie has no expiry, so the profile is not fully expired.
-  const onlySession = {
-    id: "x",
-    cookies: [makeCookies("A")[0]],
-  };
-  assert.equal(isProfileExpired(onlySession, NOW), false);
-  onlySession.cookies[0].expirationDate = Math.floor(NOW / 1000) - 5;
-  assert.equal(isProfileExpired(onlySession, NOW), true);
+  // A session without its signature cookie is incomplete and must be repaired.
+  const incomplete = { id: "x", cookies: [makeCookies("A")[0]] };
+  assert.equal(isProfileExpired(incomplete, NOW), true);
+  // The signed pair is valid until one of its cookies expires.
+  const pair = { id: "y", cookies: makeCookies("A").slice(0, 2) };
+  assert.equal(isProfileExpired(pair, NOW), false);
+  pair.cookies[0].expirationDate = Math.floor(NOW / 1000) - 5;
+  assert.equal(isProfileExpired(pair, NOW), true);
 });
 
 test("addProfile, normalizeState and updateProfileCookies keep site storage and identity", () => {
@@ -314,10 +315,9 @@ test("detectActive recognises a freshly renewed session from its JWT identity", 
   const oldToken = makeJwt({ sub: "user_a" });
   const newToken = makeJwt({ sub: "user_a", iat: 999 });
   const otherToken = makeJwt({ sub: "user_b" });
-  const cookiesA = [
-    ...makeRailwayCookies("A"),
-    { name: "token", value: oldToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
-  ];
+  const withSessionValue = (cookies, value) =>
+    cookies.map((cookie) => (cookie.name === "rw.session" ? { ...cookie, value } : cookie));
+  const cookiesA = withSessionValue(makeRailwayCookies("A"), oldToken);
   const state = addProfile(createEmptyState(), {
     name: "Compte 1",
     cookies: cookiesA,
@@ -325,15 +325,9 @@ test("detectActive recognises a freshly renewed session from its JWT identity", 
     now: NOW,
     id: "acc_a",
   }).state;
-  const renewedCookiesA = [
-    ...makeRailwayCookies("A-new"),
-    { name: "token", value: newToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
-  ];
+  const renewedCookiesA = withSessionValue(makeRailwayCookies("A-new"), newToken);
   assert.equal(detectActive(state, renewedCookiesA), "acc_a");
-  const cookiesB = [
-    ...makeRailwayCookies("B"),
-    { name: "token", value: otherToken, domain: ".railway.com", hostOnly: false, path: "/", secure: true, httpOnly: false, sameSite: "lax" },
-  ];
+  const cookiesB = withSessionValue(makeRailwayCookies("B"), otherToken);
   assert.equal(detectActive(state, cookiesB), null);
 });
 

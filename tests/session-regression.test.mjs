@@ -79,14 +79,15 @@ async function setupTwoAccounts({ pageStorage = null } = {}) {
   return { ...env, a: a.profile, b: b.profile };
 }
 
-test("a logged-out jar with 12 non-session cookies is detected as disconnected", async () => {
+test("a logged-out real jar with 12 non-session cookies is detected as disconnected", async () => {
   const { service, cookies, storage, a } = await setupTwoAccounts();
   cookies.clear();
-  for (const cookie of makeDisconnectedCookies()) cookies.add(cookie);
+  const realLoggedOut = makeDisconnectedCookies();
+  for (const cookie of realLoggedOut) cookies.add(cookie);
 
   const stateBefore = await service.getState();
   assert.equal(profileSessionState(findProfile(stateBefore, a.id), NOW), "ok");
-  assert.equal(detectActive(stateBefore, makeDisconnectedCookies()), null);
+  assert.equal(detectActive(stateBefore, realLoggedOut), null);
 
   const sync = await service.syncActive();
   assert.equal(sync.activeId, null);
@@ -94,6 +95,8 @@ test("a logged-out jar with 12 non-session cookies is detected as disconnected",
   assert.equal(sync.liveSummary.connected, false);
   assert.equal(sync.liveSummary.sessionCount, 0);
   assert.deepEqual(sync.liveSummary.sessionNames, []);
+  assert.equal(sync.liveSummary.rwSession.present, false);
+  assert.equal(sync.liveSummary.rwSessionSig.present, false);
   assert.equal(sync.state.activeProfileId, null);
   assert.equal(storage.peek().activeProfileId, null);
   assert.equal(storage.peek().profiles.length, 2);

@@ -345,6 +345,21 @@ function renderDiagnostics() {
         : "",
     ]),
   );
+  for (const [label, info] of [
+    ["Cookie de session rw.session : ", diagnostics.liveRwSession],
+    ["Cookie rw.session.sig : ", diagnostics.liveRwSessionSig],
+  ]) {
+    if (!info) continue;
+    const location = `${info.domain}, chemin ${info.path}`;
+    const status = !info.present
+      ? `absent (attendu : ${location})`
+      : info.expired
+        ? `expiré (${location})`
+        : `présent (${location})`;
+    lines.push(
+      diagnosticLine([{ strong: true, text: label }, status], !info.present || info.expired),
+    );
+  }
   lines.push(
     diagnosticLine([
       { strong: true, text: "Cookies Railway dans le navigateur : " },

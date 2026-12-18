@@ -75,8 +75,18 @@ test("diagnostics report connection state, cookie names, domains, counts and sto
   assert.equal(diag.liveCookieCount, 12);
   assert.equal(diag.liveSessionCookiePresent, false);
   assert.deepEqual(diag.liveSessionNames, []);
-  assert.deepEqual(diag.liveDomains, [{ domain: "railway.com", count: 12 }]);
+  assert.deepEqual(diag.liveDomains, [
+    { domain: "backboard.railway.com", count: 2 },
+    { domain: "railway.com", count: 10 },
+  ]);
+  assert.equal(diag.liveRwSession.name, "rw.session");
+  assert.equal(diag.liveRwSession.present, false);
+  assert.equal(diag.liveRwSession.domain, "backboard.railway.com");
+  assert.equal(diag.liveRwSession.path, "/");
+  assert.equal(diag.liveRwSessionSig.name, "rw.session.sig");
+  assert.equal(diag.liveRwSessionSig.present, false);
   assert.ok(diag.warnings.some((warning) => /déconnecté/.test(warning)));
+  assert.ok(diag.warnings.some((warning) => /rw\.session/.test(warning)));
   assert.equal(diag.activeProfileId, null);
   assert.equal(diag.profiles.length, 2);
 
@@ -84,7 +94,7 @@ test("diagnostics report connection state, cookie names, domains, counts and sto
   assert.equal(valid.isActive, false, "no profile is active while the browser is logged out");
   assert.equal(valid.validSession, true);
   assert.equal(valid.sessionState, "ok");
-  assert.deepEqual(valid.sessionNames, ["rw.session", "rw.session.sig", "token"]);
+  assert.deepEqual(valid.sessionNames, ["rw.session", "rw.session.sig"]);
   assert.equal(valid.cookieCount, 5);
   assert.ok(valid.cookieDomains.some((entry) => entry.domain === "railway.com" && entry.count === 3));
   assert.ok(
@@ -123,7 +133,9 @@ test("diagnostics report connection state, cookie names, domains, counts and sto
     "sub:user_a",
     "secret-local-value",
     "secret-idb-value",
-    "flag-1",
+    "datadog",
+    "rafael@exemple.com",
+    "gcl-au",
   ]) {
     assert.equal(serialized.includes(secret), false, `diagnostics leaked ${secret}`);
   }
@@ -140,6 +152,10 @@ test("diagnostics show a connected browser with a live session cookie name", () 
   assert.equal(diag.connected, true);
   assert.equal(diag.liveSessionCookiePresent, true);
   assert.deepEqual(diag.liveSessionNames, ["rw.session", "rw.session.sig"]);
+  assert.equal(diag.liveRwSession.present, true);
+  assert.equal(diag.liveRwSession.domain, "backboard.railway.com");
+  assert.equal(diag.liveRwSession.path, "/");
+  assert.equal(diag.liveRwSessionSig.present, true);
   assert.deepEqual(diag.warnings, []);
   assert.equal(diag.activeProfileId, "acc_a");
   assert.equal(diag.profiles[0].isActive, true);

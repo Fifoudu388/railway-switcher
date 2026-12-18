@@ -67,19 +67,11 @@ function storageSnapshot(mark) {
 }
 
 test("addCurrentAccount captures site storage and a stable JWT identity", async () => {
-  const cookies = createFakeCookies([
-    ...makeRailwayCookies("A"),
-    {
-      name: "token",
-      value: makeJwt({ sub: "user_a" }),
-      domain: ".railway.com",
-      hostOnly: false,
-      path: "/",
-      secure: true,
-      httpOnly: false,
-      sameSite: "lax",
-    },
-  ]);
+  const cookies = createFakeCookies(
+    makeRailwayCookies("A").map((cookie) =>
+      cookie.name === "rw.session" ? { ...cookie, value: makeJwt({ sub: "user_a" }) } : cookie,
+    ),
+  );
   const pageStorage = createFakePageStorage(storageSnapshot("A"));
   pageStorage.captureWarnings.push("Stockage du site non capturé.");
   const { service } = setup({ cookies, pageStorage });
@@ -185,7 +177,7 @@ test("switchTo treats a null cookie result as a refusal and rolls back when all 
   // B's session was restored and nothing was reloaded.
   const live = await service.getLiveCookies();
   assert.ok(live.some((c) => c.value === "session-B"));
-  assert.ok(live.some((c) => c.value === "legacy-B"));
+  assert.ok(live.some((c) => c.value === "sig-B"));
   assert.equal(storage.peek().activeProfileId, b.profile.id);
   assert.equal(tabs.calls.reload.length, 0);
 });
@@ -219,14 +211,8 @@ test("updateAccountCookies refreshes site storage and identity after a manual re
   cookies.clear();
   for (const cookie of makeRailwayCookies("A-new")) cookies.add(cookie);
   cookies.add({
-    name: "token",
+    ...makeRailwayCookies("A-new").find((cookie) => cookie.name === "rw.session"),
     value: makeJwt({ sub: "user_a", iat: 42 }),
-    domain: ".railway.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: false,
-    sameSite: "lax",
   });
   pageStorage.setSnapshot(storageSnapshot("A-new"));
   assert.equal((await service.syncActive()).activeId, null);
@@ -240,51 +226,27 @@ test("updateAccountCookies refreshes site storage and identity after a manual re
 });
 
 test("updateAccountCookies still refuses to overwrite a profile when another saved account's renewed session is live", async () => {
+  const withSession = (cookies, value) =>
+    cookies.map((cookie) => (cookie.name === "rw.session" ? { ...cookie, value } : cookie));
+  const jwtA = makeJwt({ sub: "user_a" });
+  const jwtB = makeJwt({ sub: "user_b" });
   const cookies = createFakeCookies();
-  for (const cookie of makeRailwayCookies("A")) cookies.add(cookie);
-  cookies.add({
-    name: "token",
-    value: makeJwt({ sub: "user_a" }),
-    domain: ".railway.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: false,
-    sameSite: "lax",
-  });
+  for (const cookie of withSession(makeRailwayCookies("A"), jwtA)) cookies.add(cookie);
   const { service, storage } = setup({ cookies });
   const a = await service.addCurrentAccount({ name: "Compte 1" });
   cookies.clear();
-  for (const cookie of makeRailwayCookies("B")) cookies.add(cookie);
-  cookies.add({
-    name: "token",
-    value: makeJwt({ sub: "user_b" }),
-    domain: ".railway.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: false,
-    sameSite: "lax",
-  });
+  for (const cookie of withSession(makeRailwayCookies("B"), jwtB)) cookies.add(cookie);
   await service.addCurrentAccount({ name: "Compte 2" });
 
   // Account B logs in again: cookie values change, only its JWT identity is stable.
   cookies.clear();
-  for (const cookie of makeRailwayCookies("B-renewed")) cookies.add(cookie);
-  cookies.add({
-    name: "token",
-    value: makeJwt({ sub: "user_b", iat: 99 }),
-    domain: ".railway.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: false,
-    sameSite: "lax",
-  });
+  for (const cookie of withSession(makeRailwayCookies("B-renewed"), makeJwt({ sub: "user_b", iat: 99 }))) {
+    cookies.add(cookie);
+  }
 
   await assert.rejects(
     () => service.updateAccountCookies(a.profile.id),
     (error) => error instanceof UserError && /correspond au compte « Compte 2 »/.test(error.message),
   );
-  assert.equal(storage.peek().profiles[0].cookies.find((c) => c.name === "rw.session").value, "rw-session-A");
+  assert.equal(storage.peek().profiles[0].cookies.find((c) => c.name === "rw.session").value, jwtA);
 });

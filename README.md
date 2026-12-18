@@ -21,23 +21,29 @@ session change réellement côté Railway.
   partition),   restaure son stockage de site puis recharge uniquement les onglets du tableau de bord
   Railway. Les applications hébergées sur `*.up.railway.app` (par exemple
   `tk-cdn-production.up.railway.app`) ne sont jamais rechargées. Après l'installation, l'extension
-  relit les cookies réellement posés et vérifie que le cookie de session est présent avec la bonne
-  valeur avant de restaurer le stockage et de recharger l'onglet. En cas d'échec (cookie refusé,
-  absent ou modifié), elle ne recharge pas, ne marque pas le compte comme actif et remet la session
-  précédente en place.
+  relit les cookies réellement posés et vérifie que `rw.session` et `rw.session.sig` (sur
+  `backboard.railway.com`, chemin `/`) sont présents avec exactement la même valeur avant de
+  restaurer le stockage et de recharger l'onglet. En cas d'échec (cookie refusé, absent ou
+  modifié), elle ne recharge pas, ne marque pas le compte comme actif, remet la session précédente
+  en place et vérifie que `rw.session` précédent est bien revenu. Si cette restauration échoue
+  aussi, l'extension le signale et demande de se reconnecter à railway.com.
 - **Indicateur du compte actif** : l'extension compare les cookies de session réels présents dans le
   navigateur avec les profils enregistrés, puis, si le jeton a été renouvelé, avec l'identifiant
-  stable contenu dans un cookie JWT (`sub`, `userId` ou `email`). Un cookie marqueur comme
-  `rw.authenticated`, les préférences et les cookies d'analyse ne comptent jamais comme une session.
-  Sans cookie de session réel, l'interface affiche « Déconnecté de Railway » et aucun profil n'est
+  stable contenu dans un cookie JWT (`sub`, `userId` ou `email`). Seul le couple signé
+  `rw.session` + `rw.session.sig` (host-only sur `backboard.railway.com`, chemin `/`) compte comme
+  une session. Le marqueur `rw.authenticated`, `rw.email-login-known` (même `HttpOnly`), les
+  préférences, les cookies d'analyse et les cookies OAuth temporaires ne comptent jamais comme une
+  session. Sans `rw.session`, l'interface affiche « Déconnecté de Railway » et aucun profil n'est
   marqué actif.
 - **Alerte de session manquante** : un profil sans cookie de session valide (ou dont la session a
   expiré) est signalé « Reconnexion requise ». Il ne peut plus être basculé tel quel : reconnectez-vous
   à `railway.com` avec ce compte, puis cliquez sur « Mettre à jour » sur ce profil.
 - **Détails techniques** : un panneau repliable affiche l'état de connexion, les noms des cookies de
-  session présents (jamais leur valeur), le nombre de cookies par domaine, l'état de chaque profil
-  (session valide ou non, date de mise à jour, stockage capturé par origine et nombre de clés) et les
-  avertissements.
+  session présents (jamais leur valeur), deux lignes explicites « Cookie de session rw.session :
+  présent / absent » et « Cookie rw.session.sig : présent / absent » avec leur domaine et leur
+  chemin, le nombre total de cookies Railway et le nombre de cookies par domaine, l'état de chaque
+  profil (session valide ou non, date de mise à jour, stockage capturé par origine et nombre de clés)
+  et les avertissements.
 - **Gérer les comptes** : renommer, mettre à jour les cookies et le stockage (du compte actif en un
   clic, ou de n'importe quel profil après confirmation), supprimer un profil.
 - **Stockage local uniquement** : tout est dans `chrome.storage.local`. Aucune donnée n'est envoyée
@@ -72,10 +78,10 @@ lire.
 
 ## Installation sur Windows (Chrome ou Edge)
 
-Vous pouvez partir du zip fourni : `dist/railway-switcher-1.3.0.zip` (dans ce dépôt) ou le télécharger
+Vous pouvez partir du zip fourni : `dist/railway-switcher-1.3.1.zip` (dans ce dépôt) ou le télécharger
 depuis la page GitHub du dépôt.
 
-1. Téléchargez `railway-switcher-1.3.0.zip`.
+1. Téléchargez `railway-switcher-1.3.1.zip`.
 2. Décompressez-le dans un dossier stable, par exemple `C:\Users\Rafael\Documents\railway-switcher`.
    Le dossier doit contenir directement `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `lib/`
    et `icons/`.
@@ -174,15 +180,21 @@ bord Railway ouverts. La session change réellement ; les applications déployé
   lorsque leur site de premier niveau est `railway.com` ou `railway.app`. Chrome ne les renvoie que
   sur demande explicite : l'extension interroge aussi ces deux partitions. Un cookie partitionné sous
   un autre site de premier niveau n'est pas géré.
-- La session Railway est vérifiée côté navigateur : un cookie de session réel est un cookie
-  Railway non vide, `HttpOnly` ou dont le nom contient `session`, `token`, `auth`, `jwt` ou `sid`.
-  Sont exclus le marqueur JS `rw.authenticated`, les préférences (`railway_locale`, thème, etc.),
-  les cookies d'analyse et les cookies temporaires du handshake OAuth (`rw.code_verifier`,
-  `rw.code_verifier.sig`). Si Railway change le nom du cookie de session, un cookie `HttpOnly` sur
-  `railway.com` ou `backboard.railway.com` reste reconnu. L'extension ne se rabat jamais sur
-  l'ensemble des cookies. Elle ne contacte pas les serveurs Railway : un cookie présent mais révoqué
-  côté serveur ne peut pas être détecté comme invalide sans recharger la page ; dans ce cas,
-  reconnectez-vous et mettez à jour le profil.
+  - La session Railway est vérifiée côté navigateur : la seule session reconnue est le couple
+    `rw.session` + `rw.session.sig`, host-only sur `backboard.railway.com` (ou
+    `backboard.railway.app`), chemin `/`, non vide et non expiré. Tout le reste est exclu, même les
+    cookies `HttpOnly` : `rw.authenticated` et `rw.authenticated.sig`, `rw.email-login-known` et
+    `rw.email-login-known.sig` (posés sur `/login/email`, conservés après déconnexion),
+    `rw.code_verifier` / `rw.code_verifier.sig`, les préférences (`railway_locale`, thèmes,
+    `railway_attribution`), les cookies d'analyse (`_gcl_au`, `__stripe_*`, `osano*`, PostHog,
+    `_dd_s`) et les anciens cookies JS `token`. Une session réelle a été observée dans un vrai Chrome
+    le 18/12/2026 : 14 cookies connecté (dont `rw.session` et `rw.session.sig`), 12 cookies restants
+    après déconnexion. L'extension relit aussi explicitement les URL `https://railway.com/`,
+    `https://backboard.railway.com/` et `https://backboard.railway.com/login/email` pour capturer et
+    restaurer les cookies host-only de `backboard` au bon chemin. Elle ne se rabat jamais sur
+    l'ensemble des cookies. Elle ne contacte pas les serveurs Railway : un cookie présent mais
+    révoqué côté serveur ne peut pas être détecté comme invalide sans recharger la page ; dans ce
+    cas, reconnectez-vous et mettez à jour le profil.
 - L'extension ne remplit aucun formulaire et ne se connecte pas à votre place : elle déplace
   uniquement des cookies de sessions que vous avez ouvertes vous-même.
 
@@ -193,7 +205,7 @@ Prérequis : Node.js 20 ou plus (pour les tests et le build ; l'extension elle-m
 ```bash
 npm test          # tests automatiques (node --test)
 npm run icons     # régénère icons/icon16.png, icon48.png et icon128.png
-npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.3.0.zip (zip reproductible)
+npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.3.1.zip (zip reproductible)
 npm run check     # build puis tests
 ```
 
@@ -202,10 +214,11 @@ Aucune dépendance npm n'est nécessaire.
 ### Tests automatiques
 
 - `tests/cookies.test.mjs` : filtrage des domaines Railway, normalisation des cookies, attributs
-  transmis à Chrome (dont `HttpOnly`, `sameSite`, `expirationDate`, cookies `__Host-`), empreinte de
-  session, distinction connecté/déconnecté (marqueur `rw.authenticated` et préférences ignorés),
-  filtrage des URL du tableau de bord (`up.railway.app` exclu), cookies OAuth temporaires,
-  identité JWT.
+  transmis à Chrome (dont `HttpOnly`, `sameSite`, `expirationDate`, cookies host-only), empreinte de
+  session, distinction connecté/déconnecté (seul `rw.session` + `rw.session.sig` sur
+  `backboard.railway.com` chemin `/` compte ; marqueur `rw.authenticated`, `rw.email-login-known`,
+  préférences et cookies d'analyse ignorés), filtrage des URL du tableau de bord (`up.railway.app`
+  exclu), cookies OAuth temporaires, identité JWT.
 - `tests/diagnostics.test.mjs` : contenu du panneau « Détails techniques » (état de connexion, noms
   des cookies de session, compteurs par domaine, stockage par origine) et absence de toute valeur
   secrète.
@@ -223,6 +236,11 @@ Aucune dépendance npm n'est nécessaire.
   de session signalé puis réparé après reconnexion, échec de relecture du cookie de session sans
   rechargement ni écrasement, bascule vers le compte déjà actif, renommage, suppression, cookies
   partitionnés, restauration de session et garde-fou contre l'écrasement d'un compte.
+- `tests/real-cookies.test.mjs` : non-régression v1.3.1 sur le jeu réel observé dans Chrome le
+  18/12/2026 (14 cookies connecté et 12 cookies après déconnexion) : seul le couple `rw.session` +
+  `rw.session.sig` est une session, `rw.email-login-known` est ignoré, mise à jour refusée profil
+  intact, bascule acceptée uniquement après relecture exacte de `rw.session` et `rw.session.sig`,
+  retour arrière vérifié et alerte si la session précédente ne revient pas.
 - `tests/manifest.test.mjs` : structure du manifeste, permissions minimales, icônes PNG valides,
   popup sans script inline ni ressource distante, absence d'appel réseau, textes français.
 - `tests/dist.test.mjs` : cohérence des versions entre `manifest.json`, `package.json` et le zip,
@@ -249,7 +267,7 @@ dist/                       Extension décompressée et zip prêt à installer
 
 ### Vérification manuelle après modification
 
-1. Rechargez l'extension dans `chrome://extensions` (version 1.3.0 ; la permission `scripting` ajoutée
+1. Rechargez l'extension dans `chrome://extensions` (version 1.3.1 ; la permission `scripting` ajoutée
    en 1.2.0 doit rester acceptée).
 2. Connectez-vous à Railway, ajoutez le compte, vérifiez qu'il apparaît comme actif.
 3. Ajoutez un second compte sans utiliser « Se déconnecter » dans Railway (ouvrez
