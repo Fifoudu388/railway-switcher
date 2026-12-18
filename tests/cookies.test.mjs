@@ -8,18 +8,27 @@ import {
   cookieKey,
   decodeJwtPayload,
   extractAccountIdentity,
+  isConnected,
   isExpired,
   isKeyCookie,
   isRailwayCookie,
   isRailwayDashboardUrl,
+  isRailwaySessionCookie,
   isTransientAuthCookie,
   matchesProfile,
   normalizeCookie,
   normalizeSameSite,
   sessionCookies,
   signature,
+  summarizeLiveCookies,
 } from "../lib/cookies.js";
-import { NOW, NOW_SEC, makeCookies, makeJwt } from "./helpers/fakes.mjs";
+import {
+  NOW,
+  NOW_SEC,
+  makeCookies,
+  makeDisconnectedCookies,
+  makeJwt,
+} from "./helpers/fakes.mjs";
 
 test("isRailwayCookie accepts railway.com, railway.app and their subdomains", () => {
   assert.equal(isRailwayCookie({ name: "a", domain: "railway.com" }), true);
@@ -169,7 +178,7 @@ test("cookie urls always use https, including for non-secure cookies", () => {
   assert.equal(details.secure, false);
 });
 
-test("sessionCookies prefers HttpOnly and session-like names, with a fallback", () => {
+test("sessionCookies keeps only real session cookies and never falls back to all cookies", () => {
   const cookies = makeCookies("A").slice(0, 3).map(normalizeCookie);
   const key = sessionCookies(cookies);
   assert.deepEqual(
@@ -177,8 +186,61 @@ test("sessionCookies prefers HttpOnly and session-like names, with a fallback", 
     ["__Host-railway_session", "__Host-railway_session"],
   );
   const plain = [normalizeCookie({ name: "lang", value: "fr", domain: "railway.com" })];
-  assert.equal(sessionCookies(plain).length, 1);
+  assert.equal(sessionCookies(plain).length, 0);
   assert.equal(sessionCookies([]).length, 0);
+  // Logged-out Railway cookies (marker, preferences, analytics) are not a session.
+  const disconnected = makeDisconnectedCookies().map(normalizeCookie);
+  assert.equal(disconnected.length, 12);
+  assert.deepEqual(sessionCookies(disconnected), []);
+});
+
+test("isConnected and summarizeLiveCookies separate connected and logged-out jars", () => {
+  const disconnected = makeDisconnectedCookies().map(normalizeCookie);
+  assert.equal(isConnected(disconnected, NOW), false);
+  const summary = summarizeLiveCookies(disconnected, NOW);
+  assert.equal(summary.connected, false);
+  assert.equal(summary.liveCount, 12);
+  assert.equal(summary.sessionCount, 0);
+  assert.deepEqual(summary.sessionNames, []);
+  assert.equal(summary.hasAuthenticatedMarker, true);
+  assert.ok(summary.domains.some((d) => d.domain === "railway.com" && d.count === 12));
+  assert.equal(JSON.stringify(summary).includes("flag-1"), false, "no cookie value in summary");
+
+  const connected = makeCookies("A").map(normalizeCookie);
+  assert.equal(isConnected(connected, NOW), true);
+  assert.equal(isConnected(connected, NOW + 2 * 3600 * 1000), true, "railway.app cookie has no expiry");
+  const onlyExpiring = normalizeCookie(makeCookies("A", { expired: true })[0]);
+  assert.equal(isConnected([onlyExpiring], NOW), false, "expired session cookie is not connected");
+  const live = summarizeLiveCookies(connected, NOW);
+  assert.equal(live.connected, true);
+  assert.deepEqual(live.sessionNames, ["__Host-railway_session"]);
+  assert.equal(JSON.stringify(live).includes("session-A"), false, "no cookie value in summary");
+
+  // Legacy JS-readable token and generic HttpOnly cookies count, rw.authenticated does not.
+  assert.equal(
+    isRailwaySessionCookie(
+      normalizeCookie({ name: "token", value: "abc", domain: ".railway.com", httpOnly: false }),
+    ),
+    true,
+  );
+  assert.equal(
+    isRailwaySessionCookie(
+      normalizeCookie({ name: "some_other", value: "x", domain: ".railway.com", httpOnly: true }),
+    ),
+    true,
+  );
+  assert.equal(
+    isRailwaySessionCookie(
+      normalizeCookie({ name: "rw.authenticated", value: "1", domain: ".railway.com", httpOnly: false }),
+    ),
+    false,
+  );
+  assert.equal(
+    isRailwaySessionCookie(
+      normalizeCookie({ name: "token", value: "", domain: ".railway.com", httpOnly: false }),
+    ),
+    false,
+  );
 });
 
 test("signature and matchesProfile ignore non-session cookie changes", () => {
@@ -244,7 +306,7 @@ test("transient OAuth cookies are ignored by session detection", () => {
   );
 });
 
-test("sessionCookies prefers session names, then token names, over secondary markers", () => {
+test("sessionCookies ignores rw.authenticated and plain preferences, keeps session and HttpOnly cookies", () => {
   const marker = normalizeCookie({
     name: "rw.authenticated",
     value: "1",
@@ -265,7 +327,7 @@ test("sessionCookies prefers session names, then token names, over secondary mar
   });
   assert.deepEqual(
     sessionCookies([marker, legacyToken, session]).map((cookie) => cookie.name),
-    ["rw.session"],
+    ["token", "rw.session"],
   );
   assert.deepEqual(
     sessionCookies([marker, legacyToken]).map((cookie) => cookie.name),
@@ -278,9 +340,17 @@ test("sessionCookies prefers session names, then token names, over secondary mar
     ]).map((cookie) => cookie.name),
     ["some_other"],
   );
+  assert.deepEqual(
+    sessionCookies([
+      marker,
+      normalizeCookie({ name: "railway_locale", value: "fr", domain: ".railway.com", httpOnly: false }),
+      normalizeCookie({ name: "plain_flag", value: "1", domain: ".railway.com", httpOnly: false }),
+    ]),
+    [],
+  );
 });
 
-test("matchesProfile requires all session cookies of the profile", () => {
+test("matchesProfile requires all session cookies of the profile and rejects disconnected jars", () => {
   const profile = {
     id: "a",
     cookies: [
@@ -300,6 +370,23 @@ test("matchesProfile requires all session cookies of the profile", () => {
   ];
   assert.equal(matchesProfile(profile, changed), false);
   assert.equal(matchesProfile(profile, [same[0]]), false);
+  // A profile that only contains disconnected cookies never matches anything.
+  const corrupt = { id: "old", cookies: makeDisconnectedCookies().map(normalizeCookie) };
+  assert.equal(matchesProfile(corrupt, makeDisconnectedCookies()), false);
+  assert.equal(matchesProfile(profile, makeDisconnectedCookies().map(normalizeCookie)), false);
+});
+
+test("extractAccountIdentity only reads JWTs from real session cookies", () => {
+  const jwt = makeJwt({ sub: "user_123" });
+  const notSession = normalizeCookie({
+    name: "railway_locale",
+    value: jwt,
+    domain: ".railway.com",
+    httpOnly: false,
+  });
+  assert.equal(extractAccountIdentity([notSession]), null);
+  const token = normalizeCookie({ name: "token", value: jwt, domain: ".railway.com", httpOnly: false });
+  assert.equal(extractAccountIdentity([token]), "sub:user_123");
 });
 
 test("extractAccountIdentity reads stable claims from JWT cookies only", () => {

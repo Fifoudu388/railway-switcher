@@ -8,6 +8,8 @@ import {
   findProfile,
   isProfileExpired,
   normalizeState,
+  profileHasValidSession,
+  profileSessionState,
   removeProfile,
   renameProfile,
   SCHEMA_VERSION,
@@ -18,7 +20,13 @@ import {
   validateName,
   ValidationError,
 } from "../lib/store.js";
-import { NOW, makeCookies, makeJwt, makeRailwayCookies } from "./helpers/fakes.mjs";
+import {
+  NOW,
+  makeCookies,
+  makeDisconnectedCookies,
+  makeJwt,
+  makeRailwayCookies,
+} from "./helpers/fakes.mjs";
 
 function baseStateWithProfiles() {
   const a = addProfile(createEmptyState(), {
@@ -191,6 +199,37 @@ test("detectActive prefers the remembered profile when several match", () => {
   const mixed = [...makeCookies("A").slice(0, 3), ...makeCookies("B").slice(0, 3)];
   assert.equal(detectActive(state, mixed), "acc_a");
   assert.equal(detectActive(state, mixed, "acc_b"), "acc_b");
+});
+
+test("profiles without a real session cookie are flagged and cannot be saved or updated with logged-out cookies", () => {
+  const disconnected = makeDisconnectedCookies();
+  const legacy = normalizeState({
+    schemaVersion: 1,
+    activeProfileId: "legacy",
+    profiles: [
+      { id: "legacy", name: "Ancien profil", cookies: disconnected, createdAt: NOW - 10, updatedAt: NOW - 5 },
+    ],
+  });
+  const profile = findProfile(legacy, "legacy");
+  assert.ok(profile, "legacy profiles with non-session cookies are kept for repair");
+  assert.equal(profileSessionState(profile, NOW), "missing");
+  assert.equal(profileHasValidSession(profile, NOW), false);
+  assert.equal(isProfileExpired(profile, NOW), true);
+
+  assert.throws(
+    () => addProfile(createEmptyState(), { name: "Déconnecté", cookies: disconnected }),
+    /Aucune session Railway active/,
+  );
+  const state = setActiveProfile(baseStateWithProfiles(), "acc_a");
+  assert.throws(
+    () => updateProfileCookies(state, "acc_a", disconnected, NOW + 1000),
+    /Aucune session Railway active/,
+  );
+  assert.equal(findProfile(state, "acc_a").updatedAt, NOW - 2000, "the profile must stay intact");
+
+  const valid = findProfile(state, "acc_a");
+  assert.equal(profileSessionState(valid, NOW), "ok");
+  assert.equal(profileHasValidSession(valid, NOW), true);
 });
 
 test("isProfileExpired looks at session cookies", () => {

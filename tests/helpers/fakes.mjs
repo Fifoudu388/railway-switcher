@@ -58,10 +58,53 @@ export function makeCookies(account, { expired = false } = {}) {
   ];
 }
 
+// Cookies shaped like a logged-out Railway tab: 12 non-session cookies (JS
+// marker, preferences, analytics) but no real session cookie.
+export function makeDisconnectedCookies() {
+  const base = {
+    hostOnly: false,
+    path: "/",
+    secure: true,
+    httpOnly: false,
+    sameSite: "lax",
+    expirationDate: NOW_SEC + 86400 * 30,
+    storeId: "0",
+  };
+  const cookies = [
+    { ...base, name: "rw.authenticated", value: "1", domain: ".railway.com" },
+    { ...base, name: "railway_locale", value: "fr", domain: ".railway.com" },
+    { ...base, name: "railway_prefs", value: "theme-dark", domain: ".railway.com" },
+    { ...base, name: "railway_theme", value: "dark", domain: ".railway.com" },
+    {
+      ...base,
+      name: "__cf_bm",
+      value: "cloudflare-bot-check",
+      domain: ".railway.com",
+      httpOnly: true,
+      sameSite: "no_restriction",
+    },
+  ];
+  for (let i = 1; i <= 7; i += 1) {
+    cookies.push({
+      ...base,
+      name: `railway_flag_${i}`,
+      value: `flag-${i}`,
+      domain: ".railway.com",
+    });
+  }
+  return cookies;
+}
+
 export function createFakeCookies(initial = []) {
   const jar = new Map();
   const calls = { set: [], remove: [], getAll: [] };
-  const failures = { set: new Set(), setNull: new Set(), remove: new Set() };
+  const failures = {
+    set: new Set(),
+    setNull: new Set(),
+    remove: new Set(),
+    drop: new Set(),
+    alter: new Map(),
+  };
 
   function put(raw) {
     const cookie = normalizeCookie({
@@ -112,10 +155,13 @@ export function createFakeCookies(initial = []) {
     },
     async set(details) {
       calls.set.push(structuredClone(details));
-      if (failures.set.has(details.name)) {
+      const originalValue = String(details.value ?? "");
+      const matches = (set) =>
+        set.has(details.name) || set.has(`${details.name}=${originalValue}`);
+      if (matches(failures.set)) {
         throw new Error(`set refused for ${details.name}`);
       }
-      if (failures.setNull.has(details.name)) {
+      if (matches(failures.setNull)) {
         return null;
       }
       const url = new URL(details.url);
@@ -145,6 +191,16 @@ export function createFakeCookies(initial = []) {
         (!cookie.secure || !cookie.hostOnly || cookie.path !== "/")
       ) {
         throw new Error("__Host- prefix requires a secure, host-only cookie on path /");
+      }
+      const altered = failures.alter.has(cookie.name)
+        ? failures.alter.get(cookie.name)
+        : failures.alter.get(`${cookie.name}=${originalValue}`);
+      if (altered !== undefined) {
+        cookie.value = String(altered);
+      }
+      // Simulate a cookie that Chrome reports as set but silently drops.
+      if (matches(failures.drop)) {
+        return cookie;
       }
       return put(cookie);
     },

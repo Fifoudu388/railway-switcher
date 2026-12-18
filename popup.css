@@ -263,6 +263,11 @@ body {
   font-weight: 600;
 }
 
+.badge-warning {
+  background: rgba(251, 191, 36, 0.14);
+  color: var(--warning);
+}
+
 .account-actions {
   display: flex;
   flex-wrap: wrap;
@@ -486,6 +491,44 @@ input[type="email"]:focus {
   border-color: rgba(248, 113, 113, 0.45);
   background: rgba(248, 113, 113, 0.1);
   color: #fecaca;
+}
+
+.details {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.details summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.details[open] summary {
+  margin-bottom: 7px;
+  color: var(--text);
+}
+
+.diagnostics-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.diagnostics-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.diagnostics-line.diagnostics-warning {
+  color: var(--warning);
 }
 
 .footer {

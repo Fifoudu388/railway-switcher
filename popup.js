@@ -1,11 +1,12 @@
 import {
   createEmptyState,
   findProfile,
-  isProfileExpired,
+  profileSessionState,
   STORAGE_KEY,
   MAX_EMAIL_LENGTH,
   MAX_NAME_LENGTH,
 } from "./lib/store.js";
+import { buildDiagnostics } from "./lib/diagnostics.js";
 import { createRailwayService, UserError } from "./lib/service.js";
 
 const storage = {
@@ -38,6 +39,7 @@ const els = {
   addEmail: document.getElementById("add-email"),
   addCancel: document.getElementById("add-cancel"),
   status: document.getElementById("status"),
+  diagnosticsBody: document.getElementById("diagnostics-body"),
 };
 
 const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
@@ -50,6 +52,13 @@ const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
 
 let state = createEmptyState();
 let activeId = null;
+let liveSummary = {
+  connected: false,
+  liveCount: 0,
+  sessionCount: 0,
+  sessionNames: [],
+  domains: [],
+};
 let busy = false;
 let addOpen = false;
 let editingId = null;
@@ -173,7 +182,10 @@ function buildDeleteConfirm(profile) {
 
 function buildAccountItem(profile) {
   const isActive = profile.id === activeId;
-  const expired = isProfileExpired(profile, Date.now());
+  const sessionState = profileSessionState(profile, Date.now());
+  const missingSession = sessionState === "missing";
+  const expiredSession = sessionState === "expired";
+  const needsReconnect = missingSession || expiredSession;
   const li = makeElement("li", {
     className: `account${isActive ? " is-active" : ""}`,
     attrs: { "data-id": profile.id },
@@ -188,9 +200,24 @@ function buildAccountItem(profile) {
       `Mis à jour le ${formatDate(profile.updatedAt)} · ${plural(profile.cookies.length, "cookie", "cookies")}`,
     ),
   ]);
-  if (expired) {
+  if (needsReconnect) {
     meta.append(document.createTextNode(" · "));
-    meta.append(makeElement("span", { className: "expired", text: "cookies expirés" }));
+    meta.append(
+      makeElement("span", {
+        className: "expired",
+        text: missingSession ? "Reconnexion requise (session absente)" : "Reconnexion requise (session expirée)",
+        title: "Cliquez sur « Mettre à jour » après vous être reconnecté à railway.com avec ce compte.",
+      }),
+    );
+  }
+
+  let badge;
+  if (isActive) {
+    badge = makeElement("span", { className: "badge badge-active", text: "Actif" });
+  } else if (needsReconnect) {
+    badge = makeElement("span", { className: "badge badge-warning", text: "Reconnexion requise" });
+  } else {
+    badge = makeElement("span", { className: "badge badge-switch", text: "Basculer →" });
   }
 
   const main = makeElement(
@@ -203,7 +230,9 @@ function buildAccountItem(profile) {
         "data-id": profile.id,
         "aria-label": isActive
           ? `${profile.name} (compte actif)`
-          : `Basculer vers ${profile.name}`,
+          : needsReconnect
+            ? `${profile.name} (reconnexion requise)`
+            : `Basculer vers ${profile.name}`,
         "aria-current": isActive ? "true" : null,
       },
     },
@@ -214,9 +243,7 @@ function buildAccountItem(profile) {
         email,
         meta,
       ]),
-      isActive
-        ? makeElement("span", { className: "badge badge-active", text: "Actif" })
-        : makeElement("span", { className: "badge badge-switch", text: "Basculer →" }),
+      badge,
     ],
   );
   main.disabled = busy;
@@ -250,8 +277,17 @@ function renderActiveSummary() {
   }
   els.activeEmail.hidden = true;
   if (state.profiles.length === 0) {
-    els.activeName.textContent = "Aucun compte enregistré";
-    els.activeEmail.textContent = "Ajoutez le compte Railway actuel pour commencer.";
+    els.activeName.textContent = liveSummary.connected
+      ? "Aucun compte enregistré"
+      : "Déconnecté de Railway";
+    els.activeEmail.textContent = liveSummary.connected
+      ? "Ajoutez le compte Railway actuel pour commencer."
+      : "Connectez-vous à railway.com, puis ajoutez le compte actuel.";
+    els.activeEmail.hidden = false;
+  } else if (!liveSummary.connected) {
+    els.activeName.textContent = "Déconnecté de Railway";
+    els.activeEmail.textContent =
+      "Aucune session Railway active dans ce navigateur. Connectez-vous à railway.com, puis cliquez sur « Mettre à jour » sur le profil correspondant.";
     els.activeEmail.hidden = false;
   } else {
     els.activeName.textContent = "Aucun compte enregistré détecté";
@@ -259,6 +295,94 @@ function renderActiveSummary() {
       "Si vous venez de vous connecter, cliquez sur « Mettre à jour » sur le compte correspondant. Sinon, connectez-vous à railway.com.";
     els.activeEmail.hidden = false;
   }
+}
+
+function diagnosticLine(parts, warning = false) {
+  const line = makeElement("p", {
+    className: `diagnostics-line${warning ? " diagnostics-warning" : ""}`,
+    attrs: { style: "margin:0" },
+  });
+  for (const part of parts) {
+    if (typeof part === "string") {
+      line.append(document.createTextNode(part));
+    } else if (part && part.text !== undefined) {
+      line.append(makeElement(part.strong ? "strong" : "span", { text: part.text }));
+    }
+  }
+  return line;
+}
+
+function describeDomains(domains) {
+  if (!Array.isArray(domains) || domains.length === 0) return "aucun";
+  return domains.map((entry) => `${entry.domain} (${entry.count})`).join(", ");
+}
+
+function describeStorage(storage) {
+  if (!storage?.present) return "aucun stockage de site enregistré";
+  const parts = storage.origins.map(
+    (origin) =>
+      `${origin.origin} : ${origin.localKeys} clé(s) localStorage, ${origin.sessionKeys} clé(s) sessionStorage, ${origin.indexedDBDatabases} base(s) IndexedDB / ${origin.indexedDBRecords} enregistrement(s)`,
+  );
+  return parts.join(" · ");
+}
+
+function renderDiagnostics() {
+  if (!els.diagnosticsBody) return;
+  const diagnostics = buildDiagnostics({ state, liveSummary, activeId, now: Date.now() });
+  const lines = [];
+  lines.push(
+    diagnosticLine([
+      { strong: true, text: "Navigateur : " },
+      diagnostics.connected ? "connecté à Railway" : "déconnecté (aucune session Railway active)",
+    ], !diagnostics.connected),
+  );
+  lines.push(
+    diagnosticLine([
+      { strong: true, text: "Cookie de session présent : " },
+      diagnostics.liveSessionCookiePresent ? "oui" : "non",
+      diagnostics.liveSessionNames.length > 0
+        ? ` (${diagnostics.liveSessionNames.join(", ")})`
+        : "",
+    ]),
+  );
+  lines.push(
+    diagnosticLine([
+      { strong: true, text: "Cookies Railway dans le navigateur : " },
+      `${diagnostics.liveCookieCount} — ${describeDomains(diagnostics.liveDomains)}`,
+    ]),
+  );
+  const active = findProfile(state, activeId);
+  lines.push(
+    diagnosticLine([
+      { strong: true, text: "Compte actif détecté : " },
+      active ? active.name : "aucun",
+    ]),
+  );
+  for (const warning of diagnostics.warnings) {
+    lines.push(diagnosticLine([`⚠ ${warning}`], true));
+  }
+  for (const profile of diagnostics.profiles) {
+    lines.push(
+      diagnosticLine([
+        { strong: true, text: `${profile.name}${profile.isActive ? " (actif)" : ""} : ` },
+        profile.validSession
+          ? `session valide (${profile.sessionNames.join(", ") || "cookie de session"})`
+          : profile.sessionState === "expired"
+            ? "session expirée"
+            : "aucun cookie de session enregistré",
+      ], !profile.validSession),
+    );
+    lines.push(
+      diagnosticLine([
+        `Mis à jour le ${formatDate(profile.updatedAt)} · ${plural(profile.cookieCount, "cookie", "cookies")} — ${describeDomains(profile.cookieDomains)}`,
+      ]),
+    );
+    lines.push(diagnosticLine([`Stockage : ${describeStorage(profile.storage)}`]));
+    for (const warning of profile.warnings) {
+      lines.push(diagnosticLine([`⚠ ${warning}`], true));
+    }
+  }
+  els.diagnosticsBody.replaceChildren(...lines);
 }
 
 function renderAddForm() {
@@ -273,6 +397,7 @@ function renderAddForm() {
 function render() {
   renderActiveSummary();
   renderAddForm();
+  renderDiagnostics();
   els.accountCount.textContent =
     state.profiles.length === 0 ? "" : plural(state.profiles.length, "compte", "comptes");
   els.emptyState.hidden = state.profiles.length > 0;
@@ -308,10 +433,23 @@ async function handleSwitch(id) {
     showStatus("Ce compte est déjà actif dans ce navigateur.", "info");
     return;
   }
+  const target = findProfile(state, id);
+  if (target && profileSessionState(target, Date.now()) !== "ok") {
+    const reason =
+      profileSessionState(target, Date.now()) === "expired"
+        ? "La session enregistrée de ce compte a expiré."
+        : "Ce profil ne contient pas de cookie de session Railway valide.";
+    showStatus(
+      `${reason} Connectez-vous à railway.com avec ce compte, puis cliquez sur « Mettre à jour » sur ce profil avant de basculer.`,
+      "warning",
+    );
+    return;
+  }
   await run(async () => {
     const result = await service.switchTo(id);
     state = result.state;
     activeId = id;
+    liveSummary = result.liveSummary ?? liveSummary;
     const name = findProfile(state, id)?.name ?? "ce compte";
     let message = `Session basculée vers « ${name} ».`;
     if (result.reloadedTabs > 0) {
@@ -349,7 +487,8 @@ async function handleUpdateActive() {
     const result = await service.updateActiveAccount();
     state = result.state;
     activeId = result.profile.id;
-    let message = `Cookies du compte « ${result.profile.name} » mis à jour. Ils restent sur cette machine.`;
+    liveSummary = result.liveSummary ?? liveSummary;
+    let message = `Cookies du compte « ${result.profile.name} » mis à jour. Session Railway vérifiée. Ils restent sur cette machine.`;
     if (result.storageWarnings?.length > 0) {
       message += ` Attention : ${result.storageWarnings.join(" ")}`;
       showStatus(message, "warning");
@@ -364,8 +503,9 @@ async function handleUpdateProfile(id) {
     const result = await service.updateAccountCookies(id);
     state = result.state;
     activeId = result.profile.id;
+    liveSummary = result.liveSummary ?? liveSummary;
     confirmUpdateId = null;
-    let message = `Cookies du compte « ${result.profile.name} » remplacés par la session actuelle du navigateur.`;
+    let message = `Cookies du compte « ${result.profile.name} » remplacés par la session actuelle du navigateur. Session Railway vérifiée.`;
     if (result.storageWarnings?.length > 0) {
       message += ` Attention : ${result.storageWarnings.join(" ")}`;
       showStatus(message, "warning");
@@ -385,9 +525,10 @@ async function handleAddSubmit(event) {
     });
     state = result.state;
     activeId = result.profile.id;
+    liveSummary = result.liveSummary ?? liveSummary;
     els.addForm.reset();
     addOpen = false;
-    let message = `Compte « ${result.profile.name} » enregistré avec ${plural(result.profile.cookies.length, "cookie", "cookies")}. Ils restent sur cette machine.`;
+    let message = `Compte « ${result.profile.name} » enregistré avec ${plural(result.profile.cookies.length, "cookie", "cookies")}. Session Railway vérifiée. Ils restent sur cette machine.`;
     if (result.storageWarnings?.length > 0) {
       message += ` Attention : ${result.storageWarnings.join(" ")}`;
       showStatus(message, "warning");
@@ -488,6 +629,7 @@ async function init() {
     const result = await service.syncActive();
     state = result.state;
     activeId = result.activeId;
+    liveSummary = result.liveSummary ?? liveSummary;
   });
 }
 
