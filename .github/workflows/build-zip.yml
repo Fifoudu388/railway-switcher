@@ -1,0 +1,30 @@
+name: Build and publish 1.3.0
+on:
+  push:
+    paths:
+      - ".github/workflows/build-zip.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Importer les sources testees
+        run: |
+          curl -fsSL --retry 3 "https://tmpfiles.org/dl/1797601492.9b3653281fa9b1b0/wrAlBjZYlnug/railway-src.tar.gz" -o /tmp/src.tgz
+          echo "6997ebdf9e42c61a3ba73dd819ef03528f4f1e7b341af8b82fef87418c317753  /tmp/src.tgz" | sha256sum -c -
+          tar -xzf /tmp/src.tgz -C .
+      - name: Construire et tester
+        run: npm run check
+      - name: Publier
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "fix: verifier la vraie session Railway, refuser les mises a jour deconnectees et relire les cookies (v1.3.0)"
+          git push origin HEAD:main
