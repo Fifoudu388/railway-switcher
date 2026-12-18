@@ -116,3 +116,54 @@ test("page storage restore writes matching origins only and warns for missing ta
   assert.equal(calls.length, 0);
   assert.match(missing.warnings[0], /Aucun onglet https:\/\/backboard\.railway\.com/);
 });
+
+test("page storage restore with clearOthers clears old account storage on other Railway origins", async () => {
+  const tabs = createFakeTabs([
+    { id: 11, url: "https://railway.com/dashboard" },
+    { id: 22, url: "https://railway.app/project/abc" },
+  ]);
+  const calls = [];
+  const scripting = {
+    async executeScript(details) {
+      calls.push(details);
+      return [{ result: { ok: true, warnings: [] } }];
+    },
+  };
+  const pageStorage = createChromePageStorage({ tabs, scripting });
+  const result = await pageStorage.restore(snapshot, { clearOthers: true });
+  assert.equal(result.restoredTabs, 2);
+  assert.deepEqual(
+    calls.map((call) => call.target.tabId),
+    [11, 22],
+  );
+  assert.deepEqual(calls[0].args[0], snapshot.origins["https://railway.com"]);
+  assert.deepEqual(calls[1].args[0], { local: {}, session: {}, indexedDB: [] });
+});
+
+test("page storage checkSession injects the dashboard check and returns its result", async () => {
+  const tabs = createFakeTabs([{ id: 11, url: "https://railway.com/dashboard" }]);
+  const calls = [];
+  const scripting = {
+    async executeScript(details) {
+      calls.push(details);
+      return [
+        {
+          result: {
+            url: "https://railway.com/login",
+            path: "/login",
+            loggedOut: true,
+            reason: "login-url",
+          },
+        },
+      ];
+    },
+  };
+  const pageStorage = createChromePageStorage({ tabs, scripting });
+  const results = await pageStorage.checkSession([11]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].func.name, "checkDashboardSession");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].tabId, 11);
+  assert.equal(results[0].loggedOut, true);
+  assert.equal(results[0].reason, "login-url");
+});

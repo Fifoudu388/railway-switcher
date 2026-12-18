@@ -16,17 +16,28 @@ session change réellement côté Railway.
   `railway.com` (localStorage, sessionStorage, IndexedDB), puis les enregistre dans un profil avec le
   nom de votre choix et un email facultatif.
 - **Basculer** : un clic sur un compte (ou sur « Basculer ») sauvegarde les cookies et le stockage du
-  compte actif, supprime les cookies Railway actuels, réinstalle ceux du compte choisi (domaine,
-  chemin, `secure`, `httpOnly`, `sameSite`, date d'expiration, cookie de session ou persistant, clé de
-  partition),   restaure son stockage de site puis recharge uniquement les onglets du tableau de bord
-  Railway. Les applications hébergées sur `*.up.railway.app` (par exemple
-  `tk-cdn-production.up.railway.app`) ne sont jamais rechargées. Après l'installation, l'extension
-  relit les cookies réellement posés et vérifie que `rw.session` et `rw.session.sig` (sur
-  `backboard.railway.com`, chemin `/`) sont présents avec exactement la même valeur avant de
-  restaurer le stockage et de recharger l'onglet. En cas d'échec (cookie refusé, absent ou
-  modifié), elle ne recharge pas, ne marque pas le compte comme actif, remet la session précédente
-  en place et vérifie que `rw.session` précédent est bien revenu. Si cette restauration échoue
-  aussi, l'extension le signale et demande de se reconnecter à railway.com.
+  compte actif, supprime les cookies Railway actuels sur tous les domaines et chemins, réinstalle
+  ceux du compte choisi (domaine, chemin, `secure`, `httpOnly`, `sameSite`, date d'expiration, cookie
+  de session ou persistant, clé de partition), restaure son stockage de site puis recharge uniquement
+  les onglets du tableau de bord Railway. Les applications hébergées sur `*.up.railway.app` (par
+  exemple `tk-cdn-production.up.railway.app`) ne sont jamais rechargées. La bascule supprime aussi
+  tout cookie Railway présent dans le navigateur mais absent du profil cible (par exemple
+  `rw.email-login-known` resté du compte précédent). Le stockage de site est vidé sur toutes les
+  origines Railway ouvertes puis rempli avec l'instantané du compte cible (localStorage,
+  sessionStorage, IndexedDB) ; les bases IndexedDB absentes de l'instantané sont supprimées et les
+  magasins non présents sont vidés. Une vérification relit localStorage et sessionStorage après
+  écriture. Après l'installation, l'extension relit les cookies réellement posés et vérifie que
+  `rw.session` et `rw.session.sig` (sur `backboard.railway.com`, chemin `/`) sont présents avec
+  exactement la même valeur avant de restaurer le stockage et de recharger l'onglet. En cas d'échec
+  (cookie refusé, absent ou modifié), elle ne recharge pas, ne marque pas le compte comme actif,
+  remet la session précédente en place et vérifie que `rw.session` précédent est bien revenu. Si
+  cette restauration échoue aussi, l'extension le signale et demande de se reconnecter à
+  railway.com. Après le rechargement, l'extension contrôle l'état réel de la page (URL de
+  connexion, champ de mot de passe, titre ou libellé « Sign in » / « Se connecter »). Si Railway a
+  refusé la session restaurée (session révoquée ou expirée côté serveur, par exemple après une
+  déconnexion), elle remet les cookies et le stockage du compte précédent, recharge à nouveau les
+  onglets et explique qu'il faut se reconnecter avec le compte cible puis cliquer sur « Mettre à
+  jour » sur ce profil.
 - **Indicateur du compte actif** : l'extension compare les cookies de session réels présents dans le
   navigateur avec les profils enregistrés, puis, si le jeton a été renouvelé, avec l'identifiant
   stable contenu dans un cookie JWT (`sub`, `userId` ou `email`). Seul le couple signé
@@ -78,10 +89,10 @@ lire.
 
 ## Installation sur Windows (Chrome ou Edge)
 
-Vous pouvez partir du zip fourni : `dist/railway-switcher-1.3.1.zip` (dans ce dépôt) ou le télécharger
+Vous pouvez partir du zip fourni : `dist/railway-switcher-1.3.2.zip` (dans ce dépôt) ou le télécharger
 depuis la page GitHub du dépôt.
 
-1. Téléchargez `railway-switcher-1.3.1.zip`.
+1. Téléchargez `railway-switcher-1.3.2.zip`.
 2. Décompressez-le dans un dossier stable, par exemple `C:\Users\Rafael\Documents\railway-switcher`.
    Le dossier doit contenir directement `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `lib/`
    et `icons/`.
@@ -152,6 +163,12 @@ bord Railway ouverts. La session change réellement ; les applications déployé
   le cookie de session (ou sa valeur a changé). L'onglet n'a pas été rechargé et la session précédente
   a été remise en place. Réessayez ; si le problème persiste, reconnectez-vous et mettez à jour le
   profil.
+- **« Railway n'a pas accepté la session du compte … après rechargement »** : les cookies du profil
+  sont bien présents, mais Railway les a refusés (session révoquée ou expirée côté serveur, le plus
+  souvent après « Se déconnecter » dans Railway ou une connexion avec l'autre compte). L'extension a
+  remis le compte précédent en place. Reconnectez-vous normalement à `railway.com` avec ce compte,
+  puis cliquez sur « Mettre à jour » sur son profil. Ne cliquez pas sur « Se déconnecter » pour
+  changer de compte : ouvrez plutôt `railway.com/login` dans un onglet.
 - **Le compte n'est plus reconnu comme actif** : Railway a peut-être renouvelé ou invalidé la session.
   Reconnectez-vous, puis « Mettre à jour » le profil correspondant (confirmation demandée) ou
   ajoutez-le sous un nouveau nom.
@@ -193,8 +210,11 @@ bord Railway ouverts. La session change réellement ; les applications déployé
     `https://backboard.railway.com/` et `https://backboard.railway.com/login/email` pour capturer et
     restaurer les cookies host-only de `backboard` au bon chemin. Elle ne se rabat jamais sur
     l'ensemble des cookies. Elle ne contacte pas les serveurs Railway : un cookie présent mais
-    révoqué côté serveur ne peut pas être détecté comme invalide sans recharger la page ; dans ce
-    cas, reconnectez-vous et mettez à jour le profil.
+    révoqué côté serveur ne peut pas être détecté comme invalide avant le rechargement. Après le
+    rechargement, l'extension contrôle la page (URL, champ de mot de passe, titre, libellé de
+    connexion) ; si la page est déconnectée, elle remet le compte précédent et demande de se
+    reconnecter. Un cookie révoqué ne peut pas être restauré : reconnectez-vous et mettez à jour le
+    profil.
 - L'extension ne remplit aucun formulaire et ne se connecte pas à votre place : elle déplace
   uniquement des cookies de sessions que vous avez ouvertes vous-même.
 
@@ -205,7 +225,7 @@ Prérequis : Node.js 20 ou plus (pour les tests et le build ; l'extension elle-m
 ```bash
 npm test          # tests automatiques (node --test)
 npm run icons     # régénère icons/icon16.png, icon48.png et icon128.png
-npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.3.1.zip (zip reproductible)
+npm run build     # reconstruit dist/railway-switcher/ et dist/railway-switcher-1.3.2.zip (zip reproductible)
 npm run check     # build puis tests
 ```
 
@@ -236,11 +256,17 @@ Aucune dépendance npm n'est nécessaire.
   de session signalé puis réparé après reconnexion, échec de relecture du cookie de session sans
   rechargement ni écrasement, bascule vers le compte déjà actif, renommage, suppression, cookies
   partitionnés, restauration de session et garde-fou contre l'écrasement d'un compte.
-- `tests/real-cookies.test.mjs` : non-régression v1.3.1 sur le jeu réel observé dans Chrome le
+- `tests/real-cookies.test.mjs` : non-régression v1.3.2 sur le jeu réel observé dans Chrome le
   18/12/2026 (14 cookies connecté et 12 cookies après déconnexion) : seul le couple `rw.session` +
   `rw.session.sig` est une session, `rw.email-login-known` est ignoré, mise à jour refusée profil
   intact, bascule acceptée uniquement après relecture exacte de `rw.session` et `rw.session.sig`,
-  retour arrière vérifié et alerte si la session précédente ne revient pas.
+  retour arrière vérifié et alerte si la session précédente ne revient pas. Cas réel 10 cookies
+  (Michel38, sans `rw.email-login-known`, 29 clés localStorage + 3 sessionStorage) basculé depuis un
+  profil 12 cookies (gahilod363, 4 cookies backboard dont `rw.email-login-known`, 29 clés
+  localStorage + 4 sessionStorage), puis retour : tous les anciens cookies sont supprimés (y compris
+  `rw.email-login-known` sur `/login/email`), le stockage cible est restauré, les onglets sont
+  rechargés. Cas où Railway refuse la session après rechargement : retour automatique au compte
+  précédent (cookies, stockage, onglets) et message demandant de se reconnecter.
 - `tests/manifest.test.mjs` : structure du manifeste, permissions minimales, icônes PNG valides,
   popup sans script inline ni ressource distante, absence d'appel réseau, textes français.
 - `tests/dist.test.mjs` : cohérence des versions entre `manifest.json`, `package.json` et le zip,
@@ -267,7 +293,7 @@ dist/                       Extension décompressée et zip prêt à installer
 
 ### Vérification manuelle après modification
 
-1. Rechargez l'extension dans `chrome://extensions` (version 1.3.1 ; la permission `scripting` ajoutée
+1. Rechargez l'extension dans `chrome://extensions` (version 1.3.2 ; la permission `scripting` ajoutée
    en 1.2.0 doit rester acceptée).
 2. Connectez-vous à Railway, ajoutez le compte, vérifiez qu'il apparaît comme actif.
 3. Ajoutez un second compte sans utiliser « Se déconnecter » dans Railway (ouvrez

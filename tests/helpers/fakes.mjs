@@ -325,13 +325,17 @@ export function createFakeTabs(tabs = [101, 202, 303]) {
 
 export function createFakePageStorage(initial = null) {
   let snapshot = initial ? structuredClone(initial) : null;
-  const calls = { capture: 0, restore: [] };
+  let checkResults = null;
+  const calls = { capture: 0, restore: [], check: [] };
   return {
     calls,
     captureWarnings: [],
     restoreWarnings: [],
     setSnapshot(next) {
       snapshot = next ? structuredClone(next) : null;
+    },
+    setCheckResults(results) {
+      checkResults = Array.isArray(results) ? structuredClone(results) : null;
     },
     peek() {
       return snapshot ? structuredClone(snapshot) : null;
@@ -345,8 +349,19 @@ export function createFakePageStorage(initial = null) {
     },
     async restore(value) {
       calls.restore.push(structuredClone(value));
-      snapshot = structuredClone(value);
+      snapshot = value ? structuredClone(value) : null;
       return { restoredTabs: 1, warnings: this.restoreWarnings.slice() };
+    },
+    async checkSession(tabIds) {
+      calls.check.push(structuredClone(tabIds));
+      if (checkResults) return structuredClone(checkResults);
+      return (Array.isArray(tabIds) ? tabIds : []).map((tabId) => ({
+        tabId,
+        url: "https://railway.com/dashboard",
+        path: "/dashboard",
+        loggedOut: false,
+        reason: "ok",
+      }));
     },
   };
 }

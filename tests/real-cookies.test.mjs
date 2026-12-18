@@ -61,6 +61,61 @@ function sigValue(account) {
   return makeRealConnectedCookies(account).find((cookie) => cookie.name === "rw.session.sig").value;
 }
 
+// Real 10-cookie jar observed for Michel38: the signed session pair on
+// backboard.railway.com and 8 cookies on railway.com, without the two
+// rw.email-login-known cookies (path /login/email).
+const RAILWAY_COOKIE_NAMES_FOR_TEN = new Set([
+  "rw.authenticated",
+  "rw.authenticated.sig",
+  "railway_attribution",
+  "_gcl_au",
+  "__stripe_mid",
+  "__stripe_sid",
+  "osano_consentmanager_uuid",
+  "osano_consentmanager",
+]);
+
+function makeMichelCookies(account = "M") {
+  return makeRealConnectedCookies(account).filter(
+    (cookie) =>
+      cookie.name === "rw.session" ||
+      cookie.name === "rw.session.sig" ||
+      (cookie.domain === ".railway.com" && RAILWAY_COOKIE_NAMES_FOR_TEN.has(cookie.name)),
+  );
+}
+
+// Real 12-cookie jar observed for gahilod363: the same 8 railway.com cookies,
+// the signed session pair and the two rw.email-login-known cookies on
+// backboard.railway.com (4 cookies on backboard, 8 on railway.com).
+function makeGahilodCookies(account = "G") {
+  const session = makeRealConnectedCookies(account).filter(
+    (cookie) => cookie.name === "rw.session" || cookie.name === "rw.session.sig",
+  );
+  const railway = makeMichelCookies(account).filter(
+    (cookie) => cookie.name !== "rw.session" && cookie.name !== "rw.session.sig",
+  );
+  const email = makeDisconnectedCookies().filter((cookie) =>
+    cookie.name.startsWith("rw.email-login-known"),
+  );
+  return [...session, ...railway, ...email];
+}
+
+function makeRealStorage(mark, localCount, sessionCount) {
+  const local = {};
+  for (let i = 0; i < localCount; i += 1) local[`${mark}.local.${i}`] = `local-${i}`;
+  const session = {};
+  for (let i = 0; i < sessionCount; i += 1) session[`${mark}.session.${i}`] = `session-${i}`;
+  return {
+    origins: {
+      "https://railway.com": {
+        local,
+        session,
+        indexedDB: [],
+      },
+    },
+  };
+}
+
 async function setupTwoRealAccounts() {
   const pageStorage = createFakePageStorage({
     origins: {
@@ -349,4 +404,125 @@ test("getLiveCookies reads explicit URLs so host-only backboard cookies are capt
   assert.ok(live.find((cookie) => cookie.name === "rw.session.sig"));
   assert.ok(live.find((cookie) => cookie.name === "rw.email-login-known"));
   assert.equal(isConnected(live, NOW), true);
+});
+
+test("real 10-cookie profile (Michel38) switches from the 12-cookie profile (gahilod363) and back, removing all old cookies and restoring storage", async () => {
+  const pageStorage = createFakePageStorage();
+  const env = setup({ pageStorage });
+  for (const cookie of makeMichelCookies()) env.cookies.add(cookie);
+  pageStorage.setSnapshot(makeRealStorage("michel", 29, 3));
+  const michel = await env.service.addCurrentAccount({ name: "Michel38", email: "michel@exemple.com" });
+  assert.equal(michel.profile.cookies.length, 10);
+  assert.equal(Object.keys(michel.profile.storage.origins["https://railway.com"].local).length, 29);
+  assert.equal(Object.keys(michel.profile.storage.origins["https://railway.com"].session).length, 3);
+
+  env.cookies.clear();
+  for (const cookie of makeGahilodCookies()) env.cookies.add(cookie);
+  pageStorage.setSnapshot(makeRealStorage("gahilod", 29, 4));
+  const gahilod = await env.service.addCurrentAccount({ name: "gahilod363", email: "gahilod@exemple.com" });
+  assert.equal(gahilod.profile.cookies.length, 12);
+  assert.equal(gahilod.profile.cookies.filter((cookie) => cookie.domain === "backboard.railway.com").length, 4);
+  assert.equal(gahilod.profile.cookies.filter((cookie) => cookie.domain === ".railway.com").length, 8);
+
+  env.cookies.calls.set.length = 0;
+  env.cookies.calls.remove.length = 0;
+  env.tabs.calls.reload.length = 0;
+  pageStorage.calls.restore.length = 0;
+  pageStorage.calls.check.length = 0;
+
+  const result = await env.service.switchTo(michel.profile.id);
+  assert.equal(result.liveSummary.connected, true);
+  assert.equal(result.liveSummary.liveCount, 10);
+  assert.deepEqual(result.liveSummary.domains, [
+    { domain: "backboard.railway.com", count: 2 },
+    { domain: "railway.com", count: 8 },
+  ]);
+  const removed = env.cookies.calls.remove.map((details) => `${details.name}|${details.url}`);
+  assert.ok(removed.includes("rw.email-login-known|https://backboard.railway.com/login/email"));
+  assert.ok(removed.includes("rw.email-login-known.sig|https://backboard.railway.com/login/email"));
+  assert.equal(env.cookies.find("rw.email-login-known").length, 0);
+  assert.equal(env.cookies.find("rw.email-login-known.sig").length, 0);
+  assert.equal(env.cookies.entries().length, 10);
+  assert.equal(env.cookies.find("rw.session", "backboard.railway.com")[0].value, sessionValue("M"));
+  assert.equal(env.cookies.find("rw.session.sig", "backboard.railway.com")[0].value, sigValue("M"));
+  assert.equal(env.cookies.find("rw.authenticated", "railway.com").length, 1);
+  assert.equal(env.cookies.find("rw.authenticated.sig", "railway.com").length, 1);
+  assert.equal(pageStorage.calls.restore.length, 1);
+  const restored = pageStorage.calls.restore[0];
+  assert.equal(Object.keys(restored.origins["https://railway.com"].local).length, 29);
+  assert.equal(Object.keys(restored.origins["https://railway.com"].session).length, 3);
+  assert.equal(env.tabs.calls.reload.length, 2);
+  assert.deepEqual(pageStorage.calls.check, [[101, 202]]);
+
+  env.cookies.calls.set.length = 0;
+  env.cookies.calls.remove.length = 0;
+  env.tabs.calls.reload.length = 0;
+  pageStorage.calls.restore.length = 0;
+  pageStorage.calls.check.length = 0;
+
+  const back = await env.service.switchTo(gahilod.profile.id);
+  assert.equal(back.liveSummary.connected, true);
+  assert.equal(back.liveSummary.liveCount, 12);
+  assert.deepEqual(back.liveSummary.domains, [
+    { domain: "backboard.railway.com", count: 4 },
+    { domain: "railway.com", count: 8 },
+  ]);
+  assert.equal(env.cookies.find("rw.email-login-known").length, 1);
+  assert.equal(env.cookies.find("rw.email-login-known.sig").length, 1);
+  assert.equal(env.cookies.entries().length, 12);
+  assert.equal(env.cookies.find("rw.session", "backboard.railway.com")[0].value, sessionValue("G"));
+  assert.equal(env.cookies.find("rw.session.sig", "backboard.railway.com")[0].value, sigValue("G"));
+  assert.equal(pageStorage.calls.restore.length, 1);
+  assert.equal(Object.keys(pageStorage.calls.restore[0].origins["https://railway.com"].local).length, 29);
+  assert.equal(Object.keys(pageStorage.calls.restore[0].origins["https://railway.com"].session).length, 4);
+  assert.equal(env.tabs.calls.reload.length, 2);
+  assert.deepEqual(pageStorage.calls.check, [[101, 202]]);
+});
+
+test("switch to Michel38 whose session Railway rejects after reload rolls back to gahilod363", async () => {
+  const pageStorage = createFakePageStorage();
+  const env = setup({ pageStorage });
+  for (const cookie of makeMichelCookies()) env.cookies.add(cookie);
+  pageStorage.setSnapshot(makeRealStorage("michel", 29, 3));
+  const michel = await env.service.addCurrentAccount({ name: "Michel38" });
+  env.cookies.clear();
+  for (const cookie of makeGahilodCookies()) env.cookies.add(cookie);
+  pageStorage.setSnapshot(makeRealStorage("gahilod", 29, 4));
+  const gahilod = await env.service.addCurrentAccount({ name: "gahilod363" });
+
+  env.cookies.calls.set.length = 0;
+  env.cookies.calls.remove.length = 0;
+  env.tabs.calls.reload.length = 0;
+  pageStorage.calls.restore.length = 0;
+  pageStorage.calls.check.length = 0;
+  pageStorage.setCheckResults([
+    { tabId: 101, url: "https://railway.com/login", path: "/login", loggedOut: true, reason: "login-url" },
+    { tabId: 202, url: "https://railway.com/login", path: "/login", loggedOut: true, reason: "login-url" },
+  ]);
+
+  await assert.rejects(
+    () => env.service.switchTo(michel.profile.id),
+    (error) =>
+      error instanceof UserError &&
+      /Railway n'a pas accepté la session du compte « Michel38 » après rechargement/.test(error.message) &&
+      /révoquée ou expirée côté serveur/.test(error.message) &&
+      /La session précédente a été restaurée/.test(error.message) &&
+      /Reconnectez-vous à railway.com avec « Michel38 »/.test(error.message),
+  );
+
+  assert.equal(env.cookies.find("rw.session", "backboard.railway.com")[0].value, sessionValue("G"));
+  assert.equal(env.cookies.find("rw.session.sig", "backboard.railway.com")[0].value, sigValue("G"));
+  assert.equal(env.cookies.find("rw.email-login-known").length, 1);
+  assert.equal(env.cookies.find("rw.email-login-known.sig").length, 1);
+  assert.equal(env.cookies.entries().length, 12);
+  assert.equal(pageStorage.calls.restore.length, 2);
+  assert.equal(Object.keys(pageStorage.calls.restore[0].origins["https://railway.com"].session).length, 3);
+  assert.equal(Object.keys(pageStorage.calls.restore[1].origins["https://railway.com"].session).length, 4);
+  assert.equal(env.tabs.calls.reload.length, 4);
+  assert.equal(env.storage.peek().activeProfileId, gahilod.profile.id);
+  assert.equal(findProfile(env.storage.peek(), michel.profile.id).cookies.length, 10);
+  assert.equal(
+    findProfile(env.storage.peek(), michel.profile.id).cookies.some((cookie) => cookie.name === "rw.email-login-known"),
+    false,
+  );
 });
