@@ -1,0 +1,34 @@
+name: Publish 1.3.1
+on:
+  push:
+    paths:
+      - .github/workflows/publish-131.yml
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download sources
+        run: curl -fL -o /tmp/src.tar.gz "https://tmpfiles.org/dl/1797603404.1bbde43f84b45c45/w8AgBcc5yts2/railway-switcher-1.3.1-src.tar.gz"
+      - name: Extract sources
+        run: tar xzf /tmp/src.tar.gz
+      - name: Build and test
+        run: npm run check
+      - name: Remove old zip, unpacked folder and workflow
+        run: |
+          rm -f dist/railway-switcher-1.3.0.zip
+          rm -rf dist/railway-switcher
+          rm -f .github/workflows/publish-131.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Release Railway Switcher 1.3.1 (strict rw.session detection, real cookie tests)"
+          git push origin HEAD:main
